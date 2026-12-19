@@ -260,6 +260,10 @@
           global_shortcut: shortcutEl.value.trim(),
           inactive_tab_unload_secs: Number(unloadEl.value),
         });
+        if (res.saved === false) {
+          setStatus(`Não foi possível salvar: ${res.shortcut_warning}`, 'warn');
+          return;
+        }
         populate(res.prefs);
         if (res.shortcut_warning) {
           setStatus(`Salvo com aviso: ${res.shortcut_warning}`, 'warn');

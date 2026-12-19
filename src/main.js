@@ -811,6 +811,7 @@ function setupIpc() {
     const validation = validateGlobalShortcut(rawShortcut);
     if (!validation.valid) {
       return {
+        saved: false,
         prefs: currentPrefs,
         shortcut_warning: validation.error,
       };
@@ -831,6 +832,7 @@ function setupIpc() {
       }
     }
     return {
+      saved: true,
       prefs: currentPrefs,
       shortcut_warning: shortcutWarning,
     };
