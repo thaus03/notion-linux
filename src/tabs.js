@@ -171,7 +171,6 @@ class TabManager {
     });
 
     wc.on('will-navigate', (event, url) => {
-      if (url && url.startsWith('file:')) return;
       if (!isInAppUrl(url)) {
         event.preventDefault();
         if (isAllowedExternalUrl(url)) {

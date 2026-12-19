@@ -10,6 +10,7 @@ const routing = require('../src/routing');
 const prefs = require('../src/prefs');
 const gpu = require('../src/gpu');
 const { TabModel } = require('../src/tab-model');
+const { createPermissionStore } = require('../src/permissions');
 
 test('routing: allows Notion and OAuth URLs in-app', () => {
   const allowed = [
@@ -225,4 +226,36 @@ test('tab-model: manages lifecycle, wrapping switch, and inactive unloading', ()
   const res = model.removeTab(t1.id, 41000);
   assert.equal(res.removed.id, t1.id);
   assert.equal(res.nextActive.id, t2.id);
+});
+
+test('permissions: deduplicates concurrent prompts and caches decisions by origin', async () => {
+  const store = createPermissionStore();
+  let promptCalls = 0;
+  let resolvePrompt;
+  const promptFn = () => {
+    promptCalls += 1;
+    return new Promise((resolve) => {
+      resolvePrompt = resolve;
+    });
+  };
+
+  assert.equal(store.isApproved('https://www.notion.so', 'notifications'), false);
+
+  const p1 = store.requestDecision('https://www.notion.so/page-1', 'notifications', promptFn);
+  const p2 = store.requestDecision('https://www.notion.so/page-2?x=1', 'notifications', promptFn);
+  assert.equal(promptCalls, 1);
+
+  resolvePrompt(true);
+  const [r1, r2] = await Promise.all([p1, p2]);
+  assert.equal(r1, true);
+  assert.equal(r2, true);
+  assert.equal(store.isApproved('https://www.notion.so', 'notifications'), true);
+
+  const r3 = await store.requestDecision('https://www.notion.so/page-3', 'notifications', promptFn);
+  assert.equal(r3, true);
+  assert.equal(promptCalls, 1);
+
+  const rDenied = await store.requestDecision('https://app.notion.com/a', 'media', () => false);
+  assert.equal(rDenied, false);
+  assert.equal(store.isApproved('https://app.notion.com', 'media'), false);
 });

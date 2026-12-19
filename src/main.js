@@ -34,6 +34,7 @@ const {
   validateGlobalShortcut,
 } = require('./prefs');
 const { TabManager, loadErrorPage, extractErrorRetryUrl } = require('./tabs');
+const { createPermissionStore } = require('./permissions');
 
 const PREFS_FILE = resolvePreferencesPath();
 const ICON_PATH = path.join(__dirname, '..', 'assets', 'icons', 'icon.png');
@@ -59,7 +60,7 @@ let pendingDeepLink = extractDeepLinkFromArgv(process.argv);
 const secondaryWindows = new Set();
 const activeDownloadsByWc = new Map();
 const activeMediaWcIds = new Set();
-const permissionDecisions = new Map();
+const permissionStore = createPermissionStore();
 
 function cleanUserAgent(rawUa) {
   return rawUa
@@ -329,7 +330,6 @@ function configureSecondaryWindow(win, { isPopup = false } = {}) {
   });
 
   wc.on('will-navigate', (event, targetUrl) => {
-    if (targetUrl && targetUrl.startsWith('file:')) return;
     if (!isInAppUrl(targetUrl)) {
       event.preventDefault();
       if (isAllowedExternalUrl(targetUrl)) {
@@ -469,23 +469,17 @@ function createMainWindow(initialUrl) {
   tabManager.newTab(initialUrl || DEFAULT_NOTION_URL);
 }
 
-function permissionCacheKey(rawUrl, permission) {
-  try {
-    return `${new URL(rawUrl).origin}|${permission}`;
-  } catch {
-    return `${rawUrl || ''}|${permission}`;
-  }
-}
-
 function setupPermissionsAndDownloads() {
   const ses = session.defaultSession;
 
+  // Electron's setPermissionCheckHandler returns boolean only (no "default"/ASK state),
+  // so undecided promptable permissions return false here until approved via requestPermission.
   ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
     if (isPermissionAutoAllowed(requestingOrigin, permission)) {
       return true;
     }
     if (isPermissionPromptable(requestingOrigin, permission)) {
-      return permissionDecisions.get(permissionCacheKey(requestingOrigin, permission)) === true;
+      return permissionStore.isApproved(requestingOrigin, permission);
     }
     return false;
   });
@@ -501,39 +495,37 @@ function setupPermissionsAndDownloads() {
       return;
     }
 
-    const key = permissionCacheKey(originUrl, permission);
-    if (permissionDecisions.has(key)) {
-      const allowed = permissionDecisions.get(key);
-      if (allowed && permission === 'media' && wc && !wc.isDestroyed()) {
-        activeMediaWcIds.add(wc.id);
-        wc.once('destroyed', () => activeMediaWcIds.delete(wc.id));
+    const displayOrigin = (() => {
+      try {
+        return new URL(originUrl).origin;
+      } catch {
+        return originUrl;
       }
-      callback(allowed);
-      return;
-    }
+    })();
 
-    const label = permission === 'media' ? 'câmera / microfone' : 'notificações';
-    const parent = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
-    dialog
-      .showMessageBox(parent, {
-        type: 'question',
-        buttons: ['Negar', 'Permitir'],
-        defaultId: 0,
-        cancelId: 0,
-        title: 'Permissão solicitada — Notion Linux',
-        message: `O Notion solicitou permissão para usar ${label}.`,
-        detail: originUrl,
+    permissionStore
+      .requestDecision(originUrl, permission, () => {
+        const label = permission === 'media' ? 'câmera / microfone' : 'notificações';
+        const parent = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
+        return dialog
+          .showMessageBox(parent, {
+            type: 'question',
+            buttons: ['Negar', 'Permitir'],
+            defaultId: 0,
+            cancelId: 0,
+            title: 'Permissão solicitada — Notion Linux',
+            message: `O Notion solicitou permissão para usar ${label}.`,
+            detail: displayOrigin,
+          })
+          .then(({ response }) => response === 1);
       })
-      .then(({ response }) => {
-        const allowed = response === 1;
-        permissionDecisions.set(key, allowed);
+      .then((allowed) => {
         if (allowed && permission === 'media' && wc && !wc.isDestroyed()) {
           activeMediaWcIds.add(wc.id);
           wc.once('destroyed', () => activeMediaWcIds.delete(wc.id));
         }
         callback(allowed);
-      })
-      .catch(() => callback(false));
+      });
   });
 
   ses.on('will-download', (_event, item, wc) => {
