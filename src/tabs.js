@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { WebContentsView, shell } = require('electron');
 const { TabModel } = require('./tab-model');
-const { DEFAULT_NOTION_URL, NOTION_HOME_URL, isInAppUrl } = require('./routing');
+const { DEFAULT_NOTION_URL, isInAppUrl } = require('./routing');
 const { clampZoom } = require('./prefs');
 
 const TAB_BAR_HEIGHT = 36;
@@ -292,7 +292,7 @@ class TabManager {
   goHome() {
     const wc = this.getActiveWebContents();
     if (wc) {
-      wc.loadURL(NOTION_HOME_URL);
+      wc.loadURL(DEFAULT_NOTION_URL);
     }
   }
 

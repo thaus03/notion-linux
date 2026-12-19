@@ -16,7 +16,6 @@ const {
 const { applyLinuxGpuCompat } = require('./gpu');
 const {
   DEFAULT_NOTION_URL,
-  NOTION_HOME_URL,
   isInAppUrl,
   isPopupInApp,
   notionDeepLinkToHttps,
@@ -157,7 +156,7 @@ function attachInputShortcuts(wc, { isTab = false, win = null } = {}) {
     if (input.alt && !input.control && !input.meta && input.key === 'Home') {
       event.preventDefault();
       if (isTab && tabManager) tabManager.goHome();
-      else wc.loadURL(NOTION_HOME_URL);
+      else wc.loadURL(DEFAULT_NOTION_URL);
       return;
     }
 
@@ -584,7 +583,7 @@ function buildAppMenu() {
             if (focused === mainWindow && tabManager) {
               tabManager.goHome();
             } else if (focused && focused !== prefsWindow) {
-              focused.webContents.loadURL(NOTION_HOME_URL);
+              focused.webContents.loadURL(DEFAULT_NOTION_URL);
             }
           },
         },
