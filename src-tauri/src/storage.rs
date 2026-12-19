@@ -99,7 +99,27 @@ pub const NOTION_DEBUG_CONSOLE_INIT_SCRIPT: &str = r#"
     var hasSW = typeof window.SharedWorker !== 'undefined';
     var lsCount = 0;
     try { lsCount = window.localStorage ? window.localStorage.length : -1; } catch (_) { lsCount = -2; }
-    console.log('[notion-debug] init host=' + host + ' getDirectory=' + hasGetDir + ' SharedWorker=' + hasSW + ' lsKeys=' + lsCount);
+    var stripInfo = window.__notionLinuxStripped
+      ? (' stripped=' + window.__notionLinuxStripped.count + ' stripPrefixes=' + JSON.stringify(window.__notionLinuxStripped.prefixes))
+      : '';
+    console.log('[notion-debug] init host=' + host + ' href=' + (window.location && window.location.href || '') + ' getDirectory=' + hasGetDir + ' SharedWorker=' + hasSW + ' lsKeys=' + lsCount + stripInfo);
+
+    var navLogs = 0;
+    ['pushState', 'replaceState'].forEach(function (fn) {
+      try {
+        var orig = history[fn];
+        if (typeof orig === 'function') {
+          history[fn] = function () {
+            if (navLogs < 20) {
+              navLogs++;
+              console.log('[notion-debug] history.' + fn + ' #' + navLogs + ' -> ' + String(arguments[2] || ''));
+            }
+            return orig.apply(this, arguments);
+          };
+        }
+      } catch (_) {}
+    });
+
     window.addEventListener('error', function (e) {
       console.error('[notion-debug] error:', e.message, e.filename, e.lineno);
     });
@@ -127,6 +147,79 @@ pub fn notion_init_script() -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Parses `NOTION_LINUX_STRIP_LS_PREFIXES` (comma-separated prefixes, or `*`
+/// for all keys) for bisecting `localStorage` boot issues (#9).
+pub fn parse_strip_ls_prefixes(raw: Option<&str>) -> Vec<String> {
+    let Some(raw) = raw else {
+        return Vec::new();
+    };
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+pub fn build_strip_ls_script(prefixes: &[String]) -> Option<String> {
+    if prefixes.is_empty() {
+        return None;
+    }
+    let prefixes_json = serde_json::to_string(prefixes).ok()?;
+    Some(format!(
+        r#"(function () {{
+  try {{
+    var host = (window.location && window.location.hostname || '').toLowerCase();
+    var isNotion =
+      host === 'notion.so' ||
+      host === 'notion.com' ||
+      host.endsWith('.notion.so') ||
+      host.endsWith('.notion.com');
+    if (!isNotion) return;
+
+    var prefixes = {prefixes_json};
+    var stripAll = prefixes.indexOf('*') !== -1;
+    var matches = function (key) {{
+      if (typeof key !== 'string') return false;
+      if (stripAll) return true;
+      for (var i = 0; i < prefixes.length; i++) {{
+        if (key.indexOf(prefixes[i]) === 0) return true;
+      }}
+      return false;
+    }};
+
+    var storage = window.localStorage;
+    if (!storage) return;
+    var toRemove = [];
+    for (var i = 0; i < storage.length; i++) {{
+      var k = storage.key(i);
+      if (matches(k)) toRemove.push(k);
+    }}
+    for (var j = 0; j < toRemove.length; j++) {{
+      storage.removeItem(toRemove[j]);
+    }}
+    window.__notionLinuxStripped = {{ count: toRemove.length, prefixes: prefixes }};
+
+    var origGet = Storage.prototype.getItem;
+    var origSet = Storage.prototype.setItem;
+    Storage.prototype.getItem = function (key) {{
+      if (this === window.localStorage && matches(key)) return null;
+      return origGet.apply(this, arguments);
+    }};
+    Storage.prototype.setItem = function (key, value) {{
+      if (this === window.localStorage && matches(key)) return;
+      return origSet.apply(this, arguments);
+    }};
+  }} catch (_) {{}}
+}})();"#
+    ))
+}
+
+pub fn notion_strip_ls_script() -> Option<String> {
+    let raw = std::env::var("NOTION_LINUX_STRIP_LS_PREFIXES").ok();
+    let prefixes = parse_strip_ls_prefixes(raw.as_deref());
+    build_strip_ls_script(&prefixes)
 }
 
 pub fn notion_debug_init_script() -> Option<&'static str> {
@@ -257,5 +350,17 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_strip_ls_prefixes_and_builds_script() {
+        assert!(parse_strip_ls_prefixes(None).is_empty());
+        assert!(parse_strip_ls_prefixes(Some(" ,  , ")).is_empty());
+        let prefixes = parse_strip_ls_prefixes(Some(" LRU:KeyValueStore2:lastVisited , statsig. "));
+        assert_eq!(prefixes, vec!["LRU:KeyValueStore2:lastVisited", "statsig."]);
+        assert!(build_strip_ls_script(&[]).is_none());
+        let script = build_strip_ls_script(&prefixes).unwrap();
+        assert!(script.contains("LRU:KeyValueStore2:lastVisited"));
+        assert!(script.contains("statsig."));
     }
 }
