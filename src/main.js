@@ -469,11 +469,25 @@ function createMainWindow(initialUrl) {
   tabManager.newTab(initialUrl || DEFAULT_NOTION_URL);
 }
 
+function permissionCacheKey(rawUrl, permission) {
+  try {
+    return `${new URL(rawUrl).origin}|${permission}`;
+  } catch {
+    return `${rawUrl || ''}|${permission}`;
+  }
+}
+
 function setupPermissionsAndDownloads() {
   const ses = session.defaultSession;
 
   ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
-    return isPermissionAutoAllowed(requestingOrigin, permission);
+    if (isPermissionAutoAllowed(requestingOrigin, permission)) {
+      return true;
+    }
+    if (isPermissionPromptable(requestingOrigin, permission)) {
+      return permissionDecisions.get(permissionCacheKey(requestingOrigin, permission)) === true;
+    }
+    return false;
   });
 
   ses.setPermissionRequestHandler((wc, permission, callback, details) => {
@@ -487,7 +501,7 @@ function setupPermissionsAndDownloads() {
       return;
     }
 
-    const key = `${originUrl}|${permission}`;
+    const key = permissionCacheKey(originUrl, permission);
     if (permissionDecisions.has(key)) {
       const allowed = permissionDecisions.get(key);
       if (allowed && permission === 'media' && wc && !wc.isDestroyed()) {
