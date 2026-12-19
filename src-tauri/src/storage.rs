@@ -97,47 +97,6 @@ pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
 })();
 "#;
 
-pub const NOTION_SW_DISABLE_INIT_SCRIPT: &str = r#"
-(function () {
-  try {
-    var host = (window.location && window.location.hostname || '').toLowerCase();
-    var isNotion =
-      host === 'notion.so' ||
-      host === 'notion.com' ||
-      host.endsWith('.notion.so') ||
-      host.endsWith('.notion.com');
-    if (!isNotion) return;
-
-    try {
-      if (navigator.serviceWorker) {
-        var sw = navigator.serviceWorker;
-        if (typeof sw.getRegistrations === 'function') {
-          sw.getRegistrations().then(function (regs) {
-            for (var i = 0; i < regs.length; i++) {
-              try { regs[i].unregister(); } catch (_) {}
-            }
-          }).catch(function () {});
-        }
-        Object.defineProperty(navigator, 'serviceWorker', {
-          configurable: true,
-          value: undefined
-        });
-      }
-    } catch (_) {}
-
-    try {
-      if (window.caches && typeof window.caches.keys === 'function') {
-        window.caches.keys().then(function (keys) {
-          for (var i = 0; i < keys.length; i++) {
-            try { window.caches.delete(keys[i]); } catch (_) {}
-          }
-        }).catch(function () {});
-      }
-    } catch (_) {}
-  } catch (_) {}
-})();
-"#;
-
 pub const NOTION_DISABLE_IDB_INIT_SCRIPT: &str = r#"
 (function () {
   try {
@@ -281,23 +240,10 @@ pub fn should_disable_opfs_page_cache(allow_env: Option<&str>) -> bool {
     !is_opt_in_env(allow_env)
 }
 
-pub fn should_disable_service_worker(allow_env: Option<&str>) -> bool {
-    !is_opt_in_env(allow_env)
-}
-
 pub fn notion_init_script() -> Option<&'static str> {
     let allow_env = std::env::var("NOTION_LINUX_ALLOW_OPFS_CACHE").ok();
     if should_disable_opfs_page_cache(allow_env.as_deref()) {
         Some(NOTION_COMPAT_INIT_SCRIPT)
-    } else {
-        None
-    }
-}
-
-pub fn notion_sw_disable_script() -> Option<&'static str> {
-    let allow_env = std::env::var("NOTION_LINUX_ALLOW_SERVICE_WORKER").ok();
-    if should_disable_service_worker(allow_env.as_deref()) {
-        Some(NOTION_SW_DISABLE_INIT_SCRIPT)
     } else {
         None
     }
@@ -536,14 +482,9 @@ mod tests {
         assert!(should_disable_opfs_page_cache(Some("off")));
         assert!(!should_disable_opfs_page_cache(Some("1")));
         assert!(!should_disable_opfs_page_cache(Some("true")));
-        assert!(should_disable_service_worker(None));
-        assert!(should_disable_service_worker(Some("false")));
-        assert!(should_disable_service_worker(Some("off")));
-        assert!(!should_disable_service_worker(Some("1")));
         assert!(NOTION_COMPAT_INIT_SCRIPT.contains("OPFS:PageCache:"));
         assert!(NOTION_COMPAT_INIT_SCRIPT.contains("boot:gate:sqlite_preload"));
         assert!(NOTION_COMPAT_INIT_SCRIPT.contains("LRU:KeyValueStore2:lastVisitedRoute"));
-        assert!(NOTION_SW_DISABLE_INIT_SCRIPT.contains("serviceWorker"));
     }
 
     #[test]
