@@ -94,6 +94,9 @@ function savePreferences(filePath, nextPrefs) {
   return sanitized;
 }
 
+const PRIMARY_MODIFIERS = new Set(['Control', 'Alt', 'Super']);
+const ALL_MODIFIERS = new Set(['Control', 'Alt', 'Super', 'Shift']);
+
 function toElectronAccelerator(raw) {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
@@ -116,6 +119,26 @@ function toElectronAccelerator(raw) {
     .join('+');
 }
 
+function validateGlobalShortcut(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return { valid: true, accelerator: '', error: null };
+  }
+  const accelerator = toElectronAccelerator(raw);
+  const parts = accelerator.split('+').filter(Boolean);
+  const hasPrimaryModifier = parts.some((p) => PRIMARY_MODIFIERS.has(p));
+  const nonModifiers = parts.filter((p) => !ALL_MODIFIERS.has(p));
+
+  if (!hasPrimaryModifier || nonModifiers.length !== 1) {
+    return {
+      valid: false,
+      accelerator: '',
+      error:
+        'O atalho global precisa incluir pelo menos um modificador (Ctrl, Alt ou Super) e uma tecla (ex.: Ctrl+Alt+N).',
+    };
+  }
+  return { valid: true, accelerator, error: null };
+}
+
 module.exports = {
   MIN_ZOOM,
   MAX_ZOOM,
@@ -131,4 +154,5 @@ module.exports = {
   savePreferences,
   resolvePreferencesPath,
   toElectronAccelerator,
+  validateGlobalShortcut,
 };

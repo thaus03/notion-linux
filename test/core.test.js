@@ -56,6 +56,34 @@ test('routing: converts notion:// deep links with host and slug', () => {
   );
 });
 
+test('routing: enforces external schemes, Notion vs OAuth popups, and permissions', () => {
+  assert.equal(routing.isAllowedExternalUrl('https://example.com'), true);
+  assert.equal(routing.isAllowedExternalUrl('http://example.com'), true);
+  assert.equal(routing.isAllowedExternalUrl('mailto:teste@example.com'), true);
+  assert.equal(routing.isAllowedExternalUrl('zzteste://abrir'), false);
+  assert.equal(routing.isAllowedExternalUrl('file:///etc/passwd'), false);
+  assert.equal(routing.isAllowedExternalUrl('javascript:alert(1)'), false);
+
+  assert.equal(routing.isNotionUrl('https://www.notion.so/page'), true);
+  assert.equal(routing.isAuthPopupUrl('https://www.notion.so/page'), false);
+  assert.equal(routing.isAuthPopupUrl('https://accounts.google.com/o/oauth2/v2/auth'), true);
+  assert.equal(routing.isAuthPopupUrl('about:blank'), true);
+
+  assert.equal(
+    routing.isPermissionAutoAllowed('https://www.notion.so', 'clipboard-sanitized-write'),
+    true
+  );
+  assert.equal(routing.isPermissionAutoAllowed('https://www.notion.so', 'geolocation'), false);
+  assert.equal(routing.isPermissionAutoAllowed('https://www.notion.so', 'media'), false);
+  assert.equal(routing.isPermissionAutoAllowed('https://www.notion.so', 'notifications'), false);
+  assert.equal(routing.isPermissionAutoAllowed('https://evil.com', 'clipboard-read'), false);
+
+  assert.equal(routing.isPermissionPromptable('https://www.notion.so', 'media'), true);
+  assert.equal(routing.isPermissionPromptable('https://www.notion.so', 'notifications'), true);
+  assert.equal(routing.isPermissionPromptable('https://www.notion.so', 'geolocation'), false);
+  assert.equal(routing.isPermissionPromptable('https://evil.com', 'media'), false);
+});
+
 test('prefs: sanitizes, persists, reloads, and converts accelerators', () => {
   const sanitized = prefs.sanitizePreferences({
     minimize_to_tray: false,
@@ -91,6 +119,13 @@ test('prefs: sanitizes, persists, reloads, and converts accelerators', () => {
   assert.equal(prefs.toElectronAccelerator('Ctrl+Alt+N'), 'Control+Alt+N');
   assert.equal(prefs.toElectronAccelerator('Super+Shift+n'), 'Super+Shift+N');
   assert.equal(prefs.toElectronAccelerator(''), '');
+
+  assert.equal(prefs.validateGlobalShortcut('').valid, true);
+  assert.equal(prefs.validateGlobalShortcut('Ctrl+Alt+N').valid, true);
+  assert.equal(prefs.validateGlobalShortcut('Super+Shift+N').valid, true);
+  assert.equal(prefs.validateGlobalShortcut('n').valid, false);
+  assert.equal(prefs.validateGlobalShortcut('Shift+N').valid, false);
+  assert.equal(prefs.validateGlobalShortcut('Ctrl').valid, false);
 
   assert.equal(
     prefs.resolvePreferencesPath({ XDG_CONFIG_HOME: '/custom/cfg' }, '/home/tester'),

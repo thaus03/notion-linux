@@ -6,6 +6,7 @@ const {
   BrowserWindow,
   Menu,
   Tray,
+  dialog,
   globalShortcut,
   ipcMain,
   nativeImage,
@@ -16,8 +17,12 @@ const {
 const { applyLinuxGpuCompat } = require('./gpu');
 const {
   DEFAULT_NOTION_URL,
+  isNotionUrl,
+  isAuthPopupUrl,
   isInAppUrl,
-  isPopupInApp,
+  isAllowedExternalUrl,
+  isPermissionAutoAllowed,
+  isPermissionPromptable,
   notionDeepLinkToHttps,
   extractDeepLinkFromArgv,
 } = require('./routing');
@@ -26,9 +31,9 @@ const {
   savePreferences,
   resolvePreferencesPath,
   clampZoom,
-  toElectronAccelerator,
+  validateGlobalShortcut,
 } = require('./prefs');
-const { TabManager } = require('./tabs');
+const { TabManager, loadErrorPage } = require('./tabs');
 
 const PREFS_FILE = resolvePreferencesPath();
 const ICON_PATH = path.join(__dirname, '..', 'assets', 'icons', 'icon.png');
@@ -52,12 +57,22 @@ let tray = null;
 let isQuitting = false;
 let pendingDeepLink = extractDeepLinkFromArgv(process.argv);
 const secondaryWindows = new Set();
+const activeDownloadsByWc = new Map();
+const activeMediaWcIds = new Set();
+const permissionDecisions = new Map();
 
 function cleanUserAgent(rawUa) {
   return rawUa
     .replace(/\s+Electron\/[\d.]+/g, '')
     .replace(/\s+notion-linux\/[\d.]+/gi, '')
     .replace(/\s+Notion Linux\/[\d.]+/gi, '');
+}
+
+function isWebContentsBusy(wc) {
+  if (!wc || wc.isDestroyed()) return false;
+  if ((activeDownloadsByWc.get(wc.id) || 0) > 0) return true;
+  if (activeMediaWcIds.has(wc.id)) return true;
+  return false;
 }
 
 function showAndFocusMain() {
@@ -99,11 +114,15 @@ function registerConfiguredGlobalShortcut() {
   const raw = currentPrefs.global_shortcut;
   if (!raw) return;
 
-  const accelerator = toElectronAccelerator(raw);
-  if (!accelerator) return;
+  const validation = validateGlobalShortcut(raw);
+  if (!validation.valid) {
+    shortcutWarning = validation.error;
+    return;
+  }
+  if (!validation.accelerator) return;
 
   try {
-    const ok = globalShortcut.register(accelerator, () => toggleMainWindow());
+    const ok = globalShortcut.register(validation.accelerator, () => toggleMainWindow());
     if (!ok) {
       shortcutWarning = `Não foi possível registrar o atalho global "${raw}" (pode já estar em uso ou bloqueado pelo Wayland).`;
     }
@@ -131,6 +150,8 @@ function attachInputShortcuts(wc, { isTab = false, win = null } = {}) {
       event.preventDefault();
       if (isTab && tabManager) {
         tabManager.reloadActive(Boolean(input.shift));
+      } else if (wc.getURL().startsWith('file:')) {
+        wc.loadURL(DEFAULT_NOTION_URL);
       } else if (input.shift) {
         wc.reloadIgnoringCache();
       } else {
@@ -265,20 +286,29 @@ function popupWindowOptions() {
 
 function attachWindowOpenPolicy(wc) {
   wc.setWindowOpenHandler(({ url: targetUrl }) => {
-    if (isPopupInApp(targetUrl)) {
+    if (isNotionUrl(targetUrl)) {
+      if (tabManager && mainWindow && !mainWindow.isDestroyed()) {
+        showAndFocusMain();
+        tabManager.newTab(targetUrl);
+      } else {
+        createSecondaryWindow(targetUrl, { isPopup: false });
+      }
+      return { action: 'deny' };
+    }
+    if (isAuthPopupUrl(targetUrl)) {
       return {
         action: 'allow',
         overrideBrowserWindowOptions: popupWindowOptions(),
       };
     }
-    if (targetUrl && (targetUrl.startsWith('http://') || targetUrl.startsWith('https://'))) {
+    if (isAllowedExternalUrl(targetUrl)) {
       shell.openExternal(targetUrl).catch(() => {});
     }
     return { action: 'deny' };
   });
 
   wc.on('did-create-window', (childWin) => {
-    configureSecondaryWindow(childWin);
+    configureSecondaryWindow(childWin, { isPopup: true });
   });
 }
 
@@ -290,7 +320,7 @@ function currentEffectiveZoom() {
   return currentPrefs.default_zoom;
 }
 
-function configureSecondaryWindow(win) {
+function configureSecondaryWindow(win, { isPopup = false } = {}) {
   const wc = win.webContents;
   const initialZoom = currentEffectiveZoom();
   wc.setZoomFactor(initialZoom);
@@ -299,11 +329,39 @@ function configureSecondaryWindow(win) {
   });
 
   wc.on('will-navigate', (event, targetUrl) => {
+    if (targetUrl && targetUrl.startsWith('file:')) return;
     if (!isInAppUrl(targetUrl)) {
       event.preventDefault();
-      shell.openExternal(targetUrl).catch(() => {});
+      if (isAllowedExternalUrl(targetUrl)) {
+        shell.openExternal(targetUrl).catch(() => {});
+      }
+      const current = wc.getURL();
+      if (isPopup && (!current || current === 'about:blank') && !win.isDestroyed()) {
+        win.close();
+      }
     }
   });
+
+  if (!isPopup) {
+    wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame || errorCode === -3) return;
+      if (validatedURL && validatedURL.startsWith('file:')) return;
+      loadErrorPage(wc, {
+        kind: 'offline',
+        url: validatedURL || DEFAULT_NOTION_URL,
+        detail: `${errorDescription} (${errorCode})`,
+      });
+    });
+
+    wc.on('render-process-gone', (_event, details) => {
+      if (details && details.reason === 'clean-exit') return;
+      loadErrorPage(wc, {
+        kind: 'crash',
+        url: DEFAULT_NOTION_URL,
+        detail: details ? details.reason : 'crashed',
+      });
+    });
+  }
 
   attachWindowOpenPolicy(wc);
   attachInputShortcuts(wc, { isTab: false, win });
@@ -329,7 +387,7 @@ function createSecondaryWindow(url, { isPopup = false } = {}) {
     },
   });
 
-  configureSecondaryWindow(win);
+  configureSecondaryWindow(win, { isPopup });
   win.loadURL(url || DEFAULT_NOTION_URL);
   return win;
 }
@@ -385,6 +443,7 @@ function createMainWindow(initialUrl) {
     getDefaultZoom: () => currentPrefs.default_zoom,
     attachWindowOpenPolicy,
     attachInputShortcuts,
+    isWebContentsBusy,
     onCloseLastTab: () => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.close();
@@ -408,6 +467,72 @@ function createMainWindow(initialUrl) {
   });
 
   tabManager.newTab(initialUrl || DEFAULT_NOTION_URL);
+}
+
+function setupPermissionsAndDownloads() {
+  const ses = session.defaultSession;
+
+  ses.setPermissionCheckHandler((_wc, permission, requestingOrigin) => {
+    return isPermissionAutoAllowed(requestingOrigin, permission);
+  });
+
+  ses.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const originUrl = (details && details.requestingUrl) || (wc && wc.getURL()) || '';
+    if (isPermissionAutoAllowed(originUrl, permission)) {
+      callback(true);
+      return;
+    }
+    if (!isPermissionPromptable(originUrl, permission)) {
+      callback(false);
+      return;
+    }
+
+    const key = `${originUrl}|${permission}`;
+    if (permissionDecisions.has(key)) {
+      const allowed = permissionDecisions.get(key);
+      if (allowed && permission === 'media' && wc && !wc.isDestroyed()) {
+        activeMediaWcIds.add(wc.id);
+        wc.once('destroyed', () => activeMediaWcIds.delete(wc.id));
+      }
+      callback(allowed);
+      return;
+    }
+
+    const label = permission === 'media' ? 'câmera / microfone' : 'notificações';
+    const parent = BrowserWindow.getFocusedWindow() || mainWindow || undefined;
+    dialog
+      .showMessageBox(parent, {
+        type: 'question',
+        buttons: ['Negar', 'Permitir'],
+        defaultId: 0,
+        cancelId: 0,
+        title: 'Permissão solicitada — Notion Linux',
+        message: `O Notion solicitou permissão para usar ${label}.`,
+        detail: originUrl,
+      })
+      .then(({ response }) => {
+        const allowed = response === 1;
+        permissionDecisions.set(key, allowed);
+        if (allowed && permission === 'media' && wc && !wc.isDestroyed()) {
+          activeMediaWcIds.add(wc.id);
+          wc.once('destroyed', () => activeMediaWcIds.delete(wc.id));
+        }
+        callback(allowed);
+      })
+      .catch(() => callback(false));
+  });
+
+  ses.on('will-download', (_event, item, wc) => {
+    if (!wc || wc.isDestroyed()) return;
+    const wcId = wc.id;
+    activeDownloadsByWc.set(wcId, (activeDownloadsByWc.get(wcId) || 0) + 1);
+    const cleanup = () => {
+      const next = (activeDownloadsByWc.get(wcId) || 1) - 1;
+      if (next <= 0) activeDownloadsByWc.delete(wcId);
+      else activeDownloadsByWc.set(wcId, next);
+    };
+    item.once('done', cleanup);
+  });
 }
 
 function buildAppMenu() {
@@ -479,8 +604,12 @@ function buildAppMenu() {
             const focused = BrowserWindow.getFocusedWindow();
             if (focused === mainWindow && tabManager) {
               tabManager.reloadActive(false);
-            } else if (focused) {
-              focused.webContents.reload();
+            } else if (focused && focused !== prefsWindow) {
+              if (focused.webContents.getURL().startsWith('file:')) {
+                focused.webContents.loadURL(DEFAULT_NOTION_URL);
+              } else {
+                focused.webContents.reload();
+              }
             }
           },
         },
@@ -491,8 +620,12 @@ function buildAppMenu() {
             const focused = BrowserWindow.getFocusedWindow();
             if (focused === mainWindow && tabManager) {
               tabManager.reloadActive(true);
-            } else if (focused) {
-              focused.webContents.reloadIgnoringCache();
+            } else if (focused && focused !== prefsWindow) {
+              if (focused.webContents.getURL().startsWith('file:')) {
+                focused.webContents.loadURL(DEFAULT_NOTION_URL);
+              } else {
+                focused.webContents.reloadIgnoringCache();
+              }
             }
           },
         },
@@ -504,7 +637,7 @@ function buildAppMenu() {
             const focused = BrowserWindow.getFocusedWindow();
             if (focused === mainWindow && tabManager) {
               tabManager.adjustZoom(0.1);
-            } else if (focused) {
+            } else if (focused && focused !== prefsWindow) {
               focused.webContents.setZoomFactor(
                 clampZoom(focused.webContents.getZoomFactor() + 0.1)
               );
@@ -518,7 +651,7 @@ function buildAppMenu() {
             const focused = BrowserWindow.getFocusedWindow();
             if (focused === mainWindow && tabManager) {
               tabManager.adjustZoom(-0.1);
-            } else if (focused) {
+            } else if (focused && focused !== prefsWindow) {
               focused.webContents.setZoomFactor(
                 clampZoom(focused.webContents.getZoomFactor() - 0.1)
               );
@@ -532,7 +665,7 @@ function buildAppMenu() {
             const focused = BrowserWindow.getFocusedWindow();
             if (focused === mainWindow && tabManager) {
               tabManager.resetZoom(currentPrefs.default_zoom);
-            } else if (focused) {
+            } else if (focused && focused !== prefsWindow) {
               focused.webContents.setZoomFactor(currentPrefs.default_zoom);
             }
           },
@@ -657,14 +790,30 @@ function setupIpc() {
   }));
 
   ipcMain.handle('prefs:save', (_event, nextPrefs) => {
+    const rawShortcut =
+      nextPrefs && typeof nextPrefs.global_shortcut === 'string'
+        ? nextPrefs.global_shortcut.trim()
+        : '';
+    const validation = validateGlobalShortcut(rawShortcut);
+    if (!validation.valid) {
+      return {
+        prefs: currentPrefs,
+        shortcut_warning: validation.error,
+      };
+    }
+
+    const prevZoom = currentPrefs.default_zoom;
     currentPrefs = savePreferences(PREFS_FILE, nextPrefs);
     registerConfiguredGlobalShortcut();
-    if (tabManager) {
-      tabManager.applyDefaultZoomToAll(currentPrefs.default_zoom);
-    }
-    for (const win of secondaryWindows) {
-      if (!win.isDestroyed()) {
-        win.webContents.setZoomFactor(currentPrefs.default_zoom);
+
+    if (currentPrefs.default_zoom !== prevZoom) {
+      if (tabManager) {
+        tabManager.applyDefaultZoomToAll(currentPrefs.default_zoom);
+      }
+      for (const win of secondaryWindows) {
+        if (!win.isDestroyed()) {
+          win.webContents.setZoomFactor(currentPrefs.default_zoom);
+        }
       }
     }
     return {
@@ -718,6 +867,7 @@ app.on('window-all-closed', () => {
 app.whenReady().then(() => {
   app.setAsDefaultProtocolClient('notion');
   session.defaultSession.setUserAgent(cleanUserAgent(session.defaultSession.getUserAgent()));
+  setupPermissionsAndDownloads();
 
   setupIpc();
   buildAppMenu();
