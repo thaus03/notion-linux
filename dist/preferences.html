@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Preferências — Notion Linux</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #191919;
+      --surface: #222222;
+      --border: #333333;
+      --text: #ebebeb;
+      --muted: #9b9b9b;
+      --accent: #2383e2;
+      --accent-hover: #1a6ec4;
+      --danger: #e06c75;
+      --ok: #4ec994;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 14px;
+      background: var(--bg);
+      color: var(--text);
+      user-select: none;
+    }
+    h1 {
+      margin: 0 0 16px;
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    label {
+      font-weight: 500;
+    }
+    .hint {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+    input[type="text"] {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    input[type="text"]:focus {
+      outline: 2px solid var(--accent);
+      border-color: transparent;
+    }
+    input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+    }
+    .zoom-value {
+      min-width: 48px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
+    .actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 16px;
+    }
+    button {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      padding: 7px 14px;
+      border-radius: 6px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:hover { background: #2c2c2c; }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+      font-weight: 500;
+    }
+    button.primary:hover { background: var(--accent-hover); }
+    .status {
+      min-height: 18px;
+      margin-top: 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .status.ok { color: var(--ok); }
+    .status.error { color: var(--danger); }
+  </style>
+</head>
+<body>
+  <h1>Preferências</h1>
+  <form id="prefs-form">
+    <div class="card">
+      <div class="field">
+        <div class="row">
+          <label for="minimize-to-tray">Minimizar para a bandeja ao fechar</label>
+          <input id="minimize-to-tray" type="checkbox">
+        </div>
+        <div class="hint">Quando ativo, fechar a janela principal oculta o app na bandeja do sistema.</div>
+      </div>
+
+      <div class="field">
+        <label for="default-zoom">Zoom padrão das abas e janelas</label>
+        <div class="row">
+          <input id="default-zoom" type="range" min="0.5" max="2.5" step="0.1" value="1.0">
+          <span id="zoom-label" class="zoom-value">100%</span>
+          <button type="button" id="zoom-reset-btn">100%</button>
+        </div>
+        <div class="hint">Aplicado automaticamente em novas abas, novas janelas e ao redefinir o zoom (Ctrl+0).</div>
+      </div>
+
+      <div class="field">
+        <label for="global-shortcut">Atalho global (mostrar / ocultar)</label>
+        <input id="global-shortcut" type="text" placeholder="Ctrl+Alt+N (vazio para desativar)">
+        <div class="hint">Exemplos: Ctrl+Alt+N, Super+Shift+N. No Wayland, o compositor pode restringir atalhos globais.</div>
+      </div>
+    </div>
+
+    <div id="status" class="status"></div>
+
+    <div class="actions">
+      <button type="button" id="defaults-btn">Restaurar padrões</button>
+      <button type="submit" class="primary">Salvar</button>
+    </div>
+  </form>
+
+  <script>
+    const invoke = window.__TAURI__.core.invoke;
+    const minimizeEl = document.getElementById('minimize-to-tray');
+    const zoomEl = document.getElementById('default-zoom');
+    const zoomLabel = document.getElementById('zoom-label');
+    const shortcutEl = document.getElementById('global-shortcut');
+    const statusEl = document.getElementById('status');
+
+    function renderZoom(val) {
+      zoomEl.value = Number(val).toFixed(1);
+      zoomLabel.textContent = `${Math.round(Number(val) * 100)}%`;
+    }
+
+    function setStatus(text, kind) {
+      statusEl.textContent = text || '';
+      statusEl.className = kind ? `status ${kind}` : 'status';
+    }
+
+    async function load() {
+      try {
+        const res = await invoke('get_preferences_view');
+        minimizeEl.checked = Boolean(res.preferences.minimize_to_tray);
+        renderZoom(res.preferences.default_zoom);
+        shortcutEl.value = res.preferences.global_shortcut || '';
+        if (res.shortcut_warning) {
+          setStatus(`Aviso do atalho global: ${res.shortcut_warning}`, 'error');
+        }
+      } catch (err) {
+        setStatus(`Erro ao carregar preferências: ${err}`, 'error');
+      }
+    }
+
+    zoomEl.addEventListener('input', () => renderZoom(zoomEl.value));
+    document.getElementById('zoom-reset-btn').addEventListener('click', () => renderZoom(1.0));
+    document.getElementById('defaults-btn').addEventListener('click', () => {
+      minimizeEl.checked = true;
+      renderZoom(1.0);
+      shortcutEl.value = 'Ctrl+Alt+N';
+      setStatus('Padrões carregados — clique em Salvar para aplicar.', '');
+    });
+
+    document.getElementById('prefs-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      setStatus('Salvando…', '');
+      try {
+        const res = await invoke('save_preferences', {
+          prefs: {
+            minimize_to_tray: minimizeEl.checked,
+            default_zoom: parseFloat(zoomEl.value),
+            global_shortcut: shortcutEl.value.trim(),
+          },
+        });
+        minimizeEl.checked = Boolean(res.preferences.minimize_to_tray);
+        renderZoom(res.preferences.default_zoom);
+        shortcutEl.value = res.preferences.global_shortcut || '';
+        if (res.shortcut_warning) {
+          setStatus(`Preferências salvas, mas o atalho global falhou: ${res.shortcut_warning}`, 'error');
+        } else {
+          setStatus('Preferências salvas.', 'ok');
+        }
+      } catch (err) {
+        setStatus(`Erro ao salvar: ${err}`, 'error');
+      }
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        invoke('close_preferences_cmd');
+      }
+    });
+
+    load();
+  </script>
+</body>
+</html>

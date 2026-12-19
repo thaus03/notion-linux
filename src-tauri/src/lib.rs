@@ -1,9 +1,13 @@
 pub mod gpu;
+pub mod prefs;
 pub mod routing;
+pub mod shortcut;
+pub mod tabs;
 pub mod window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use serde::Serialize;
 use tauri::{
     menu::{Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -12,15 +16,26 @@ use tauri::{
 use tauri_plugin_deep_link::DeepLinkExt;
 use url::Url;
 
+use crate::prefs::{Preferences, PrefsState};
 use crate::routing::{notion_deep_link_to_https, DEFAULT_NOTION_URL};
+use crate::shortcut::{apply_global_shortcut, parse_shortcut, ShortcutStatus};
+use crate::tabs::{
+    active_main_tab_webview, close_tab, create_tab, relayout_main_window, show_main_window,
+    spawn_main_window, switch_tab, switch_tab_relative, TabInfo, TabsState,
+};
 use crate::window::{
-    focused_window, navigate_to, next_window_label, spawn_notion_window, zoom_in, zoom_out,
-    zoom_reset, ZoomState,
+    active_webview, focused_secondary_window, next_window_label, open_preferences_window,
+    spawn_notion_window, zoom_in, zoom_out, zoom_reset, ZoomState,
 };
 
-struct AppConfig {
-    minimize_to_tray: bool,
+struct AppRuntime {
     quitting: AtomicBool,
+}
+
+#[derive(Serialize)]
+struct PreferencesView {
+    preferences: Preferences,
+    shortcut_warning: Option<String>,
 }
 
 fn default_url() -> Url {
@@ -33,39 +48,114 @@ fn extract_deep_link(args: &[String]) -> Option<Url> {
         .find_map(|arg| notion_deep_link_to_https(arg))
 }
 
+pub(crate) fn toggle_or_focus_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_window("main") {
+        let visible = win.is_visible().unwrap_or(false);
+        let focused = win.is_focused().unwrap_or(false);
+        if visible && focused {
+            let _ = win.hide();
+        } else {
+            show_main_window(app);
+        }
+    } else {
+        let _ = spawn_main_window(app, default_url());
+    }
+}
+
 fn toggle_main_window(app: &AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
+    if let Some(win) = app.get_window("main") {
         if win.is_visible().unwrap_or(false) {
             let _ = win.hide();
         } else {
-            let _ = win.show();
-            let _ = win.unminimize();
-            let _ = win.set_focus();
+            show_main_window(app);
         }
     } else {
-        let _ = spawn_notion_window(app, "main", "Notion Linux", default_url(), 1280.0, 800.0);
+        let _ = spawn_main_window(app, default_url());
     }
 }
 
 fn open_url_in_main(app: &AppHandle, target: Url) {
-    if let Some(win) = app.get_webview_window("main") {
-        navigate_to(&win, target);
+    if app.get_window("main").is_some() {
+        if let Some(wv) = active_main_tab_webview(app) {
+            let _ = wv.navigate(target);
+        } else {
+            let _ = create_tab(app, target);
+        }
+        show_main_window(app);
     } else {
-        let _ = spawn_notion_window(app, "main", "Notion Linux", target, 1280.0, 800.0);
+        let _ = spawn_main_window(app, target);
     }
 }
 
 fn quit_app(app: &AppHandle) {
-    app.state::<AppConfig>()
+    app.state::<AppRuntime>()
         .quitting
         .store(true, Ordering::SeqCst);
     app.exit(0);
 }
 
+#[tauri::command]
+fn list_tabs_cmd(app: AppHandle) -> Vec<TabInfo> {
+    app.state::<TabsState>().snapshot()
+}
+
+#[tauri::command]
+fn create_tab_cmd(app: AppHandle) -> Result<String, String> {
+    create_tab(&app, default_url()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn switch_tab_cmd(app: AppHandle, tab_id: String) {
+    switch_tab(&app, &tab_id);
+}
+
+#[tauri::command]
+fn close_tab_cmd(app: AppHandle, tab_id: String) {
+    close_tab(&app, &tab_id);
+}
+
+#[tauri::command]
+fn open_preferences_cmd(app: AppHandle) -> Result<(), String> {
+    open_preferences_window(&app).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn close_preferences_cmd(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("preferences") {
+        let _ = win.close();
+    }
+}
+
+#[tauri::command]
+fn get_preferences_view(app: AppHandle) -> PreferencesView {
+    PreferencesView {
+        preferences: app.state::<PrefsState>().get(),
+        shortcut_warning: app.state::<ShortcutStatus>().get_warning(),
+    }
+}
+
+#[tauri::command]
+fn save_preferences(app: AppHandle, prefs: Preferences) -> Result<PreferencesView, String> {
+    parse_shortcut(&prefs.global_shortcut)?;
+    let saved = app.state::<PrefsState>().update(prefs)?;
+    let shortcut_warning = apply_global_shortcut(&app, &saved.global_shortcut)?;
+    Ok(PreferencesView {
+        preferences: saved,
+        shortcut_warning,
+    })
+}
+
 pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let new_tab = MenuItem::with_id(app, "new_tab", "Nova aba", true, Some("Ctrl+T"))?;
     let new_window = MenuItem::with_id(app, "new_window", "Nova janela", true, Some("Ctrl+N"))?;
-    let close_window =
-        MenuItem::with_id(app, "close_window", "Fechar janela", true, Some("Ctrl+W"))?;
+    let close_item = MenuItem::with_id(
+        app,
+        "close_window",
+        "Fechar aba / janela",
+        true,
+        Some("Ctrl+W"),
+    )?;
+    let preferences = MenuItem::with_id(app, "preferences", "Preferências…", true, Some("Ctrl+,"))?;
     let quit = MenuItem::with_id(app, "quit", "Sair", true, Some("Ctrl+Q"))?;
 
     let file_menu = Submenu::with_items(
@@ -73,8 +163,11 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
         "Arquivo",
         true,
         &[
+            &new_tab,
             &new_window,
-            &close_window,
+            &close_item,
+            &PredefinedMenuItem::separator(app)?,
+            &preferences,
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
@@ -82,6 +175,8 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
 
     let back = MenuItem::with_id(app, "nav_back", "Voltar", true, Some("Alt+Left"))?;
     let forward = MenuItem::with_id(app, "nav_forward", "Avançar", true, Some("Alt+Right"))?;
+    let next_tab = MenuItem::with_id(app, "next_tab", "Próxima aba", true, Some("Ctrl+PageDown"))?;
+    let prev_tab = MenuItem::with_id(app, "prev_tab", "Aba anterior", true, Some("Ctrl+PageUp"))?;
     let reload = MenuItem::with_id(app, "nav_reload", "Recarregar", true, Some("Ctrl+R"))?;
     let home = MenuItem::with_id(app, "nav_home", "Início", true, Some("Alt+Home"))?;
 
@@ -92,6 +187,9 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
         &[
             &back,
             &forward,
+            &PredefinedMenuItem::separator(app)?,
+            &next_tab,
+            &prev_tab,
             &PredefinedMenuItem::separator(app)?,
             &reload,
             &home,
@@ -123,46 +221,61 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
 fn handle_menu_action(app: &AppHandle, id: &str) {
     match id {
         "toggle_main" => toggle_main_window(app),
+        "new_tab" => {
+            let _ = create_tab(app, default_url());
+        }
         "new_window" => {
             let label = next_window_label("window");
             let _ = spawn_notion_window(app, &label, "Notion Linux", default_url(), 1200.0, 780.0);
         }
         "close_window" => {
-            if let Some(win) = focused_window(app) {
-                if win.label() == "main" && app.state::<AppConfig>().minimize_to_tray {
-                    let _ = win.hide();
+            if let Some(sec) = focused_secondary_window(app) {
+                let _ = sec.close();
+            } else if let Some(active_tab) = app.state::<TabsState>().active_id() {
+                close_tab(app, &active_tab);
+            } else if let Some(main) = app.get_window("main") {
+                if app.state::<PrefsState>().effective_minimize_to_tray() {
+                    let _ = main.hide();
                 } else {
-                    let _ = win.close();
+                    let _ = main.close();
                 }
             }
         }
+        "preferences" => {
+            let _ = open_preferences_window(app);
+        }
+        "next_tab" => switch_tab_relative(app, 1),
+        "prev_tab" => switch_tab_relative(app, -1),
         "nav_back" => {
-            if let Some(win) = focused_window(app) {
-                let _ = win.eval("window.history.back()");
+            if let Some(wv) = active_webview(app) {
+                let _ = wv.eval("window.history.back()");
             }
         }
         "nav_forward" => {
-            if let Some(win) = focused_window(app) {
-                let _ = win.eval("window.history.forward()");
+            if let Some(wv) = active_webview(app) {
+                let _ = wv.eval("window.history.forward()");
             }
         }
         "nav_reload" => {
-            if let Some(win) = focused_window(app) {
-                let _ = win.reload();
+            if let Some(wv) = active_webview(app) {
+                let _ = wv.reload();
             }
         }
         "nav_home" => {
-            if let Some(win) = focused_window(app) {
-                let _ = win.navigate(default_url());
+            if let Some(wv) = active_webview(app) {
+                let _ = wv.navigate(default_url());
             }
         }
         "zoom_in" => zoom_in(app),
         "zoom_out" => zoom_out(app),
         "zoom_reset" => zoom_reset(app),
         "fullscreen" => {
-            if let Some(win) = focused_window(app) {
-                let next = !win.is_fullscreen().unwrap_or(false);
-                let _ = win.set_fullscreen(next);
+            if let Some(sec) = focused_secondary_window(app) {
+                let next = !sec.is_fullscreen().unwrap_or(false);
+                let _ = sec.set_fullscreen(next);
+            } else if let Some(main) = app.get_window("main") {
+                let next = !main.is_fullscreen().unwrap_or(false);
+                let _ = main.set_fullscreen(next);
             }
         }
         "quit" => quit_app(app),
@@ -172,13 +285,14 @@ fn handle_menu_action(app: &AppHandle, id: &str) {
 
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
-    let minimize_to_tray = !args.iter().any(|a| a == "--no-tray-minimize");
+    let cli_no_tray_minimize = args.iter().any(|a| a == "--no-tray-minimize");
     let initial_url = extract_deep_link(&args).unwrap_or_else(default_url);
 
     tauri::Builder::default()
         .manage(ZoomState::default())
-        .manage(AppConfig {
-            minimize_to_tray,
+        .manage(TabsState::default())
+        .manage(ShortcutStatus::default())
+        .manage(AppRuntime {
             quitting: AtomicBool::new(false),
         })
         .plugin(
@@ -187,30 +301,54 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(target) = extract_deep_link(&argv) {
                 open_url_in_main(app, target);
-            } else if let Some(win) = app.get_webview_window("main") {
-                let _ = win.show();
-                let _ = win.unminimize();
-                let _ = win.set_focus();
+            } else if app.get_window("main").is_some() {
+                show_main_window(app);
             }
         }))
+        .invoke_handler(tauri::generate_handler![
+            list_tabs_cmd,
+            create_tab_cmd,
+            switch_tab_cmd,
+            close_tab_cmd,
+            open_preferences_cmd,
+            close_preferences_cmd,
+            get_preferences_view,
+            save_preferences
+        ])
         .setup(move |app| {
+            let prefs_path = app
+                .path()
+                .app_config_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("notion-linux"))
+                .join("preferences.json");
+            let prefs_state = PrefsState::load(prefs_path, cli_no_tray_minimize);
+            let initial_shortcut = prefs_state.get().global_shortcut;
+            app.manage(prefs_state);
+
             app.on_menu_event(|app, event| handle_menu_action(app, event.id().as_ref()));
 
             let tray_toggle =
                 MenuItem::with_id(app, "toggle_main", "Mostrar / Ocultar", true, None::<&str>)?;
-            let tray_new = MenuItem::with_id(app, "new_window", "Nova janela", true, None::<&str>)?;
+            let tray_new_tab = MenuItem::with_id(app, "new_tab", "Nova aba", true, None::<&str>)?;
+            let tray_new_win =
+                MenuItem::with_id(app, "new_window", "Nova janela", true, None::<&str>)?;
             let tray_reload =
                 MenuItem::with_id(app, "nav_reload", "Recarregar", true, None::<&str>)?;
+            let tray_prefs =
+                MenuItem::with_id(app, "preferences", "Preferências…", true, None::<&str>)?;
             let tray_quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
             let tray_menu = Menu::with_items(
                 app,
                 &[
                     &tray_toggle,
-                    &tray_new,
+                    &tray_new_tab,
+                    &tray_new_win,
                     &tray_reload,
+                    &tray_prefs,
                     &PredefinedMenuItem::separator(app)?,
                     &tray_quit,
                 ],
@@ -245,23 +383,22 @@ pub fn run() {
                 }
             });
 
-            let _main_win = spawn_notion_window(
-                app.handle(),
-                "main",
-                "Notion Linux",
-                initial_url.clone(),
-                1280.0,
-                800.0,
-            )?;
+            let _ = apply_global_shortcut(app.handle(), &initial_shortcut);
+            let _main_win = spawn_main_window(app.handle(), initial_url.clone())?;
 
             Ok(())
         })
         .on_window_event(|window, event| match event {
+            WindowEvent::Resized(size) if window.label() == "main" => {
+                relayout_main_window(window.app_handle(), size.width, size.height);
+            }
             WindowEvent::CloseRequested { api, .. } => {
-                let config = window.app_handle().state::<AppConfig>();
-                if window.label() == "main"
-                    && config.minimize_to_tray
-                    && !config.quitting.load(Ordering::SeqCst)
+                let runtime = window.app_handle().state::<AppRuntime>();
+                let minimize = window
+                    .app_handle()
+                    .state::<PrefsState>()
+                    .effective_minimize_to_tray();
+                if window.label() == "main" && minimize && !runtime.quitting.load(Ordering::SeqCst)
                 {
                     api.prevent_close();
                     let _ = window.hide();
@@ -275,6 +412,9 @@ pub fn run() {
                     .app_handle()
                     .state::<ZoomState>()
                     .remove(window.label());
+                if window.label() == "main" {
+                    window.app_handle().state::<TabsState>().clear();
+                }
             }
             _ => {}
         })

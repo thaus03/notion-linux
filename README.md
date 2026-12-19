@@ -4,18 +4,25 @@ Cliente desktop não oficial e leve para o Notion no Linux, construído com **Ta
 
 > **Aviso:** Este é um projeto independente e não possui vínculo oficial com a Notion Labs, Inc.
 
-## Recursos (v0.1)
+## Recursos (v0.2)
 
 - **Notion Web em janela desktop dedicada** (`app.notion.com`) com persistência de sessão e cookies em `~/.local/share/dev.thaus03.notion-linux`.
+- **Barra de abas integrada:** crie, alterne e feche múltiplas abas na janela principal (`Ctrl+T`, `Ctrl+W`, `Ctrl+PageDown`, `Ctrl+PageUp` ou pelos botões da barra) com títulos sincronizados.
+- **Atalho global do sistema:** pressione `Ctrl+Alt+N` (configurável) para mostrar, focar ou ocultar a janela principal de qualquer aplicativo (no Wayland, o compositor pode restringir atalhos globais).
+- **Preferências persistentes (`Ctrl+,`):** interface dedicada para configurar minimizar para a bandeja, zoom padrão (50%–250%) e atalho global, salvos em `~/.config/dev.thaus03.notion-linux/preferences.json`.
 - **Login OAuth (Google, Apple, Microsoft, SSO):** popups de autenticação abrem em janela secundária focada compartilhando a mesma sessão.
 - **Links externos no navegador padrão:** navegações e `target="_blank"` fora do Notion/OAuth abrem automaticamente no navegador do sistema.
-- **Bandeja do sistema (tray):** fechar a janela principal minimiza para a bandeja (use `--no-tray-minimize` para fechar diretamente).
+- **Bandeja do sistema (tray):** fechar a janela principal minimiza para a bandeja (configurável em Preferências ou via `--no-tray-minimize`).
 - **Múltiplas janelas:** abra janelas adicionais (`Ctrl+N` ou pela bandeja) compartilhando a sessão.
 - **Protocolo `notion://`:** instância única que intercepta links `notion://...` e navega diretamente para a página correspondente.
 - **Atalhos de teclado:**
+  - `Ctrl+T` — Nova aba
+  - `Ctrl+PageDown` / `Ctrl+PageUp` — Próxima aba / Aba anterior
   - `Ctrl+N` — Nova janela
-  - `Ctrl+W` — Fechar / ocultar janela
+  - `Ctrl+W` — Fechar aba / janela
+  - `Ctrl+,` — Preferências
   - `Ctrl+Q` — Sair
+  - `Ctrl+Alt+N` — Atalho global (mostrar / ocultar)
   - `Alt+Left` / `Alt+Right` — Voltar / Avançar
   - `Ctrl+R` — Recarregar
   - `Alt+Home` — Ir para a página inicial

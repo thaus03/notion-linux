@@ -1,6 +1,6 @@
 [package]
 name = "notion-linux"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Cliente desktop não oficial para o Notion no Linux (Tauri v2)"
 authors = ["thaus03"]
@@ -15,8 +15,9 @@ crate-type = ["lib", "staticlib", "cdylib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-deep-link = "2"
+tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 serde = { version = "1", features = ["derive"] }
