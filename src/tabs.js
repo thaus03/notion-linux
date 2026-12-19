@@ -25,7 +25,7 @@ function extractErrorRetryUrl(currentUrl, fallbackUrl) {
     const parsed = new URL(currentUrl);
     if (parsed.protocol === 'file:') {
       const target = parsed.searchParams.get('url');
-      if (target) {
+      if (target && isInAppUrl(target)) {
         const candidate = new URL(target);
         if (candidate.protocol === 'http:' || candidate.protocol === 'https:') {
           return candidate.toString();
