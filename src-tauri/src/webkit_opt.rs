@@ -52,7 +52,7 @@ pub fn apply_global_webkit_optimizations() {
     }
 
     if let Some(ctx) = WebContext::default() {
-        ctx.set_cache_model(CacheModel::DocumentViewer);
+        ctx.set_cache_model(CacheModel::DocumentBrowser);
     }
 }
 
@@ -66,7 +66,7 @@ pub fn configure_webkit_webview(wk: &webkit2gtk::WebView) {
     };
 
     if let Some(ctx) = wk.context() {
-        ctx.set_cache_model(CacheModel::DocumentViewer);
+        ctx.set_cache_model(CacheModel::DocumentBrowser);
     }
 
     if let Some(settings) = WebViewExt::settings(wk) {
@@ -94,6 +94,20 @@ pub fn apply_webview_optimizations(webview: &tauri::Webview) {
     #[cfg(not(target_os = "linux"))]
     {
         let _ = webview;
+    }
+}
+
+pub fn reload_webview_bypass_cache(webview: &tauri::Webview) {
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::WebViewExt;
+        let _ = webview.with_webview(|platform_wv| {
+            platform_wv.inner().reload_bypass_cache();
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = webview.reload();
     }
 }
 

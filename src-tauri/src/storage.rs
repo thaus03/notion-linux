@@ -4,11 +4,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Injected into Notion webviews before page scripts execute.
 ///
-/// On Linux/WebKitGTK, Notion's experimental OPFS `shared-worker` PageCache
-/// (configured via `OPFS:PageCache:BootupRegistry:config` in `localStorage`)
-/// can deadlock/spin across app restarts and secondary tabs/windows (#9).
-/// Blocking only `OPFS:PageCache:*` keys keeps Notion on its standard web boot
-/// path while preserving cookies, IndexedDB, theme, and other user preferences.
+/// On Linux/WebKitGTK, Notion's experimental OPFS/SQLite PageCache and
+/// `SharedWorker` coordinator can deadlock on reopen/new tabs (#9) and serve
+/// stale local page copies after reload or tab restoration (#10).
+/// Disabling `OPFS:PageCache:*` keys, `navigator.storage.getDirectory` (OPFS),
+/// and `SharedWorker` keeps Notion on its standard network-authoritative web
+/// path while preserving cookies, IndexedDB transactions, theme, and login.
 pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
 (function () {
   try {
@@ -20,14 +21,51 @@ pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
       host.endsWith('.notion.com');
     if (!isNotion) return;
 
-    var PREFIX = 'OPFS:PageCache:';
+    // 1. Disable OPFS (navigator.storage.getDirectory) so Notion does not
+    //    mount its client-side SQLite-WASM page cache on WebKitGTK.
+    try {
+      if (window.StorageManager && window.StorageManager.prototype && 'getDirectory' in window.StorageManager.prototype) {
+        Object.defineProperty(window.StorageManager.prototype, 'getDirectory', {
+          configurable: true,
+          value: undefined
+        });
+      }
+      if (navigator.storage && 'getDirectory' in navigator.storage) {
+        Object.defineProperty(navigator.storage, 'getDirectory', {
+          configurable: true,
+          value: undefined
+        });
+      }
+    } catch (_) {}
+
+    // 2. Disable SharedWorker so tabs do not share a wedged or stale
+    //    WebKitGTK worker across reloads, Ctrl+T, or tab unload/reload.
+    try {
+      if ('SharedWorker' in window) {
+        Object.defineProperty(window, 'SharedWorker', {
+          configurable: true,
+          value: undefined
+        });
+      }
+    } catch (_) {}
+
+    // 3. Block OPFS:PageCache:* and sqlite preload boot gates in localStorage.
+    var OPFS_PREFIX = 'OPFS:PageCache:';
+    var SQLITE_PREFIX = 'boot:gate:sqlite_preload';
     var storage = window.localStorage;
     if (!storage) return;
+
+    var isBlockedKey = function (key) {
+      return typeof key === 'string' && (
+        key.indexOf(OPFS_PREFIX) === 0 ||
+        key.indexOf(SQLITE_PREFIX) === 0
+      );
+    };
 
     var toRemove = [];
     for (var i = 0; i < storage.length; i++) {
       var k = storage.key(i);
-      if (k && k.indexOf(PREFIX) === 0) {
+      if (isBlockedKey(k)) {
         toRemove.push(k);
       }
     }
@@ -38,13 +76,13 @@ pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
     var origGet = Storage.prototype.getItem;
     var origSet = Storage.prototype.setItem;
     Storage.prototype.getItem = function (key) {
-      if (this === window.localStorage && typeof key === 'string' && key.indexOf(PREFIX) === 0) {
+      if (this === window.localStorage && isBlockedKey(key)) {
         return null;
       }
       return origGet.apply(this, arguments);
     };
     Storage.prototype.setItem = function (key, value) {
-      if (this === window.localStorage && typeof key === 'string' && key.indexOf(PREFIX) === 0) {
+      if (this === window.localStorage && isBlockedKey(key)) {
         return;
       }
       return origSet.apply(this, arguments);

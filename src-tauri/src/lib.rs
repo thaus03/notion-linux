@@ -283,7 +283,7 @@ fn handle_menu_action(app: &AppHandle, id: &str) {
         }
         "nav_reload" => {
             if let Some(wv) = active_webview(app) {
-                let _ = wv.reload();
+                crate::webkit_opt::reload_webview_bypass_cache(&wv);
             }
         }
         "nav_home" => {
