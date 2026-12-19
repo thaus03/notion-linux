@@ -22,6 +22,7 @@ class TabModel {
       zoom: clampZoom(zoom),
       loaded: true,
       lastActiveAt: now,
+      history: null,
     };
     this.tabs.push(entry);
     this.activeId = id;
@@ -110,10 +111,14 @@ class TabModel {
     return this.tabs.filter((t) => t.id !== this.activeId && t.loaded);
   }
 
-  markUnloaded(id, savedUrl) {
+  markUnloaded(id, savedUrl, savedHistory = null) {
     const tab = this.getTab(id);
     if (!tab) return false;
     if (savedUrl) tab.url = savedUrl;
+    tab.history =
+      savedHistory && Array.isArray(savedHistory.entries) && savedHistory.entries.length > 0
+        ? { entries: savedHistory.entries, index: savedHistory.index }
+        : null;
     tab.loaded = false;
     return true;
   }

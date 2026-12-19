@@ -1,6 +1,7 @@
 'use strict';
 
 const DEFAULT_NOTION_URL = 'https://www.notion.so/login';
+const NOTION_HOME_URL = 'https://www.notion.so/';
 const NOTION_BASE_URL = 'https://www.notion.so';
 
 const NOTION_DOMAINS = ['notion.so', 'notion.site', 'notion.com'];
@@ -106,6 +107,7 @@ function extractDeepLinkFromArgv(argv) {
 
 module.exports = {
   DEFAULT_NOTION_URL,
+  NOTION_HOME_URL,
   NOTION_DOMAINS,
   IN_APP_SUPPORT_DOMAINS,
   isNotionHost,

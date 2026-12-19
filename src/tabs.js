@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { WebContentsView, shell } = require('electron');
 const { TabModel } = require('./tab-model');
-const { DEFAULT_NOTION_URL, isInAppUrl } = require('./routing');
+const { DEFAULT_NOTION_URL, NOTION_HOME_URL, isInAppUrl } = require('./routing');
 const { clampZoom } = require('./prefs');
 
 const TAB_BAR_HEIGHT = 36;
@@ -129,7 +129,19 @@ class TabManager {
 
     this.win.contentView.addChildView(view);
     this.views.set(tab.id, view);
-    wc.loadURL(tab.url || DEFAULT_NOTION_URL);
+    if (tab.history && Array.isArray(tab.history.entries) && tab.history.entries.length > 0) {
+      const saved = tab.history;
+      tab.history = null;
+      wc.navigationHistory
+        .restore({ entries: saved.entries, index: saved.index })
+        .catch(() => {
+          if (!wc.isDestroyed()) {
+            wc.loadURL(tab.url || DEFAULT_NOTION_URL);
+          }
+        });
+    } else {
+      wc.loadURL(tab.url || DEFAULT_NOTION_URL);
+    }
     return view;
   }
 
@@ -206,14 +218,25 @@ class TabManager {
   unloadTab(tab) {
     const view = this.views.get(tab.id);
     let savedUrl = tab.url;
+    let savedHistory = null;
     if (view && !view.webContents.isDestroyed()) {
-      const current = view.webContents.getURL();
+      const wc = view.webContents;
+      const current = wc.getURL();
       if (current && current !== 'about:blank') {
         savedUrl = current;
       }
+      try {
+        const entries = wc.navigationHistory.getAllEntries();
+        const index = wc.navigationHistory.getActiveIndex();
+        if (Array.isArray(entries) && entries.length > 0) {
+          savedHistory = { entries, index };
+        }
+      } catch {
+        // ignore if navigationHistory is unavailable
+      }
     }
     this.destroyView(tab.id);
-    this.model.markUnloaded(tab.id, savedUrl);
+    this.model.markUnloaded(tab.id, savedUrl, savedHistory);
   }
 
   unloadStaleTabs(timeoutSecs) {
@@ -263,6 +286,13 @@ class TabManager {
     const wc = this.getActiveWebContents();
     if (wc && wc.navigationHistory.canGoForward()) {
       wc.navigationHistory.goForward();
+    }
+  }
+
+  goHome() {
+    const wc = this.getActiveWebContents();
+    if (wc) {
+      wc.loadURL(NOTION_HOME_URL);
     }
   }
 

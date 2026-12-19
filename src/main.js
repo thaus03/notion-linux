@@ -16,6 +16,7 @@ const {
 const { applyLinuxGpuCompat } = require('./gpu');
 const {
   DEFAULT_NOTION_URL,
+  NOTION_HOME_URL,
   isInAppUrl,
   isPopupInApp,
   notionDeepLinkToHttps,
@@ -153,7 +154,26 @@ function attachInputShortcuts(wc, { isTab = false, win = null } = {}) {
       return;
     }
 
+    if (input.alt && !input.control && !input.meta && input.key === 'Home') {
+      event.preventDefault();
+      if (isTab && tabManager) tabManager.goHome();
+      else wc.loadURL(NOTION_HOME_URL);
+      return;
+    }
+
     if (!ctrl) return;
+
+    if (input.key === 'PageUp' && !input.shift && isTab && tabManager) {
+      event.preventDefault();
+      tabManager.switchRelative(-1);
+      return;
+    }
+
+    if (input.key === 'PageDown' && !input.shift && isTab && tabManager) {
+      event.preventDefault();
+      tabManager.switchRelative(1);
+      return;
+    }
 
     if (key === 't' && !input.shift) {
       event.preventDefault();
@@ -553,6 +573,18 @@ function buildAppMenu() {
               tabManager.goForward();
             } else if (focused && focused.webContents.navigationHistory.canGoForward()) {
               focused.webContents.navigationHistory.goForward();
+            }
+          },
+        },
+        {
+          label: 'Início',
+          accelerator: 'Alt+Home',
+          click: () => {
+            const focused = BrowserWindow.getFocusedWindow();
+            if (focused === mainWindow && tabManager) {
+              tabManager.goHome();
+            } else if (focused) {
+              focused.webContents.loadURL(NOTION_HOME_URL);
             }
           },
         },

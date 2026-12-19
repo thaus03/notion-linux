@@ -171,9 +171,17 @@ test('tab-model: manages lifecycle, wrapping switch, and inactive unloading', ()
     [t1.id, t2.id]
   );
 
-  model.markUnloaded(t1.id, 'https://www.notion.so/a-saved');
+  const savedHistory = {
+    index: 1,
+    entries: [
+      { url: 'https://www.notion.so/home', title: 'Home' },
+      { url: 'https://www.notion.so/a-saved', title: 'Page A' },
+    ],
+  };
+  model.markUnloaded(t1.id, 'https://www.notion.so/a-saved', savedHistory);
   assert.equal(model.getTab(t1.id).loaded, false);
   assert.equal(model.getTab(t1.id).url, 'https://www.notion.so/a-saved');
+  assert.deepEqual(model.getTab(t1.id).history, savedHistory);
 
   model.activateTab(t1.id, 40000);
   model.markLoaded(t1.id, 40000);

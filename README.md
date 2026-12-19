@@ -9,7 +9,7 @@ Cliente desktop não oficial para o [Notion](https://www.notion.so) no Linux, co
 - **Motor Chromium/Blink (Electron):** renderização, `IndexedDB`, `OPFS`, `Service Worker` e sincronização do Notion Web idênticos ao Chrome/cliente oficial Windows.
 - **Sessão persistente:** login, cookies e preferências preservados entre execuções.
 - **Barra de abas integrada:** múltiplas páginas na janela principal (`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+1..9`), exibida automaticamente a partir de 2 abas.
-- **Descarregamento automático de abas inativas:** libera o processo de renderização de abas em segundo plano após 30 s (configurável em Preferências: 15 s a 5 min, ou desativado) e recarrega URL e zoom ao voltar sem perder login.
+- **Descarregamento automático de abas inativas:** libera o processo de renderização de abas em segundo plano após 30 s (configurável em Preferências: 15 s a 5 min, ou desativado) e recarrega URL, zoom e histórico de navegação (`Alt+←`/`Alt+→`) ao voltar sem perder login.
 - **Múltiplas janelas e popups OAuth:** `Ctrl+N` abre nova janela; fluxos de login (Google, Apple, Microsoft, SSO/Okta/Auth0) abrem dentro do app; links externos abrem no navegador padrão do sistema.
 - **Bandeja do sistema (Tray):** minimizar para a bandeja ao fechar, alternar visibilidade, abrir abas/janelas e acessar Preferências.
 - **Atalho global:** mostrar/ocultar a janela principal de qualquer lugar (`Ctrl+Alt+N` por padrão, configurável em Preferências).
@@ -25,15 +25,24 @@ Cliente desktop não oficial para o [Notion](https://www.notion.so) no Linux, co
 | `Ctrl+T` | Nova aba |
 | `Ctrl+W` | Fechar aba (ou janela) |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Próxima aba / aba anterior |
+| `Ctrl+PageDown` / `Ctrl+PageUp` | Próxima aba / aba anterior |
 | `Ctrl+1` … `Ctrl+9` | Ir para aba específica |
 | `Ctrl+N` | Nova janela |
 | `Ctrl+,` | Abrir Preferências |
 | `Ctrl+R` / `F5` | Recarregar |
 | `Ctrl+Shift+R` | Forçar recarregamento ignorando cache |
 | `Alt+←` / `Alt+→` | Voltar / Avançar |
+| `Alt+Home` | Ir para a página inicial do Notion |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Aumentar / Diminuir / Zoom padrão |
 | `F11` | Alternar tela cheia |
 | `Ctrl+Q` | Sair completamente |
+
+## Consumo de recursos
+
+Em testes em Linux sem GPU (Ubuntu 24.04):
+
+- **1–2 abas ociosas** (com descarregamento padrão de 30 s): ~3–9% de CPU e ~710–930 MiB PSS (equivalente ao Google Chrome rodando o Notion Web).
+- **Múltiplas abas carregadas simultaneamente** (descarregamento desativado): a memória cresce proporcionalmente ao número de abas (ex.: ~1,5–1,65 GiB PSS com 4 abas carregadas), motivo pelo qual o descarregamento automático de abas inativas vem habilitado por padrão.
 
 ## Instalação
 
