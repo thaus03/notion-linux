@@ -120,6 +120,13 @@ fn open_preferences_cmd(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn close_preferences_cmd(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("preferences") {
+        let _ = win.close();
+    }
+}
+
+#[tauri::command]
 fn get_preferences_view(app: AppHandle) -> PreferencesView {
     PreferencesView {
         preferences: app.state::<PrefsState>().get(),
@@ -308,6 +315,7 @@ pub fn run() {
             switch_tab_cmd,
             close_tab_cmd,
             open_preferences_cmd,
+            close_preferences_cmd,
             get_preferences_view,
             save_preferences
         ])
