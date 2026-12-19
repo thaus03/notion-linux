@@ -76,13 +76,13 @@ pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
     var origGet = Storage.prototype.getItem;
     var origSet = Storage.prototype.setItem;
     Storage.prototype.getItem = function (key) {
-      if (this === window.localStorage && isBlockedKey(key)) {
+      if (this === storage && isBlockedKey(key)) {
         return null;
       }
       return origGet.apply(this, arguments);
     };
     Storage.prototype.setItem = function (key, value) {
-      if (this === window.localStorage && isBlockedKey(key)) {
+      if (this === storage && isBlockedKey(key)) {
         return;
       }
       return origSet.apply(this, arguments);
@@ -191,26 +191,86 @@ pub fn build_strip_ls_script(prefixes: &[String]) -> Option<String> {
 
     var storage = window.localStorage;
     if (!storage) return;
-    var toRemove = [];
+    var matchedCount = 0;
     for (var i = 0; i < storage.length; i++) {{
-      var k = storage.key(i);
-      if (matches(k)) toRemove.push(k);
+      if (matches(storage.key(i))) matchedCount++;
     }}
-    for (var j = 0; j < toRemove.length; j++) {{
-      storage.removeItem(toRemove[j]);
-    }}
-    window.__notionLinuxStripped = {{ count: toRemove.length, prefixes: prefixes }};
+    window.__notionLinuxStripped = {{ count: matchedCount, prefixes: prefixes }};
 
-    var origGet = Storage.prototype.getItem;
-    var origSet = Storage.prototype.setItem;
-    Storage.prototype.getItem = function (key) {{
-      if (this === window.localStorage && matches(key)) return null;
-      return origGet.apply(this, arguments);
+    var visibleKeys = function () {{
+      var keys = [];
+      for (var i = 0; i < storage.length; i++) {{
+        var k = storage.key(i);
+        if (!matches(k)) keys.push(k);
+      }}
+      return keys;
     }};
-    Storage.prototype.setItem = function (key, value) {{
-      if (this === window.localStorage && matches(key)) return;
-      return origSet.apply(this, arguments);
-    }};
+
+    var proxy = new Proxy(storage, {{
+      get: function (target, prop) {{
+        if (prop === 'length') return visibleKeys().length;
+        if (prop === 'getItem') {{
+          return function (key) {{
+            return matches(String(key)) ? null : target.getItem(key);
+          }};
+        }}
+        if (prop === 'setItem') {{
+          return function (key, value) {{
+            if (matches(String(key))) return;
+            return target.setItem(key, value);
+          }};
+        }}
+        if (prop === 'removeItem') {{
+          return function (key) {{
+            if (matches(String(key))) return;
+            return target.removeItem(key);
+          }};
+        }}
+        if (prop === 'clear') {{
+          return function () {{
+            var keys = visibleKeys();
+            for (var i = 0; i < keys.length; i++) target.removeItem(keys[i]);
+          }};
+        }}
+        if (prop === 'key') {{
+          return function (index) {{
+            var keys = visibleKeys();
+            return (index >= 0 && index < keys.length) ? keys[index] : null;
+          }};
+        }}
+        if (typeof prop === 'string' && matches(prop)) return undefined;
+        var val = target[prop];
+        return typeof val === 'function' ? val.bind(target) : val;
+      }},
+      set: function (target, prop, value) {{
+        if (typeof prop === 'string' && matches(prop)) return true;
+        target[prop] = value;
+        return true;
+      }},
+      deleteProperty: function (target, prop) {{
+        if (typeof prop === 'string' && matches(prop)) return true;
+        delete target[prop];
+        return true;
+      }},
+      has: function (target, prop) {{
+        if (typeof prop === 'string' && matches(prop)) return false;
+        return prop in target;
+      }},
+      ownKeys: function (target) {{
+        return Reflect.ownKeys(target).filter(function (k) {{
+          return typeof k !== 'string' || !matches(k);
+        }});
+      }},
+      getOwnPropertyDescriptor: function (target, prop) {{
+        if (typeof prop === 'string' && matches(prop)) return undefined;
+        return Reflect.getOwnPropertyDescriptor(target, prop);
+      }}
+    }});
+
+    Object.defineProperty(window, 'localStorage', {{
+      configurable: true,
+      get: function () {{ return proxy; }}
+    }});
   }} catch (_) {{}}
 }})();"#
     ))
