@@ -171,7 +171,7 @@ pub fn open_preferences_window(app: &AppHandle) -> tauri::Result<()> {
     )
     .title("Preferências — Notion Linux")
     .inner_size(500.0, 520.0)
-    .min_inner_size(460.0, 480.0)
+    .min_inner_size(420.0, 320.0)
     .resizable(true)
     .focused(true)
     .build()?;
