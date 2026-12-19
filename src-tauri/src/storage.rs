@@ -4,12 +4,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Injected into Notion webviews before page scripts execute.
 ///
-/// On Linux/WebKitGTK, Notion's experimental OPFS/SQLite PageCache and
-/// `SharedWorker` coordinator can deadlock on reopen/new tabs (#9) and serve
-/// stale local page copies after reload or tab restoration (#10).
-/// Disabling `OPFS:PageCache:*` keys, `navigator.storage.getDirectory` (OPFS),
-/// and `SharedWorker` keeps Notion on its standard network-authoritative web
-/// path while preserving cookies, IndexedDB transactions, theme, and login.
+/// On Linux/WebKitGTK, Notion's experimental OPFS/SQLite PageCache,
+/// `SharedWorker` coordinator, and persisted `LRU:KeyValueStore2:lastVisitedRoute*`
+/// keys can deadlock boot/routing on reopen or new tabs (#9) and serve stale
+/// local page copies after reload or tab restoration (#10).
+/// Disabling `OPFS:PageCache:*`, `boot:gate:sqlite_preload*`,
+/// `LRU:KeyValueStore2:lastVisitedRoute*`, `navigator.storage.getDirectory`
+/// (OPFS), and `SharedWorker` keeps Notion on its standard network-authoritative
+/// web path while preserving cookies, theme, preferences, and login.
 pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
 (function () {
   try {
@@ -49,16 +51,20 @@ pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
       }
     } catch (_) {}
 
-    // 3. Block OPFS:PageCache:* and sqlite preload boot gates in localStorage.
+    // 3. Block OPFS:PageCache:*, sqlite preload boot gates, and
+    //    LRU:KeyValueStore2:lastVisitedRoute* (causes infinite boot spinner on
+    //    WebKitGTK reopen / Ctrl+T / Ctrl+N, #9) in localStorage.
     var OPFS_PREFIX = 'OPFS:PageCache:';
     var SQLITE_PREFIX = 'boot:gate:sqlite_preload';
+    var LAST_VISITED_ROUTE_PREFIX = 'LRU:KeyValueStore2:lastVisitedRoute';
     var storage = window.localStorage;
     if (!storage) return;
 
     var isBlockedKey = function (key) {
       return typeof key === 'string' && (
         key.indexOf(OPFS_PREFIX) === 0 ||
-        key.indexOf(SQLITE_PREFIX) === 0
+        key.indexOf(SQLITE_PREFIX) === 0 ||
+        key.indexOf(LAST_VISITED_ROUTE_PREFIX) === 0
       );
     };
 
@@ -76,13 +82,13 @@ pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
     var origGet = Storage.prototype.getItem;
     var origSet = Storage.prototype.setItem;
     Storage.prototype.getItem = function (key) {
-      if (this === window.localStorage && isBlockedKey(key)) {
+      if (this === storage && isBlockedKey(key)) {
         return null;
       }
       return origGet.apply(this, arguments);
     };
     Storage.prototype.setItem = function (key, value) {
-      if (this === window.localStorage && isBlockedKey(key)) {
+      if (this === storage && isBlockedKey(key)) {
         return;
       }
       return origSet.apply(this, arguments);
@@ -99,7 +105,27 @@ pub const NOTION_DEBUG_CONSOLE_INIT_SCRIPT: &str = r#"
     var hasSW = typeof window.SharedWorker !== 'undefined';
     var lsCount = 0;
     try { lsCount = window.localStorage ? window.localStorage.length : -1; } catch (_) { lsCount = -2; }
-    console.log('[notion-debug] init host=' + host + ' getDirectory=' + hasGetDir + ' SharedWorker=' + hasSW + ' lsKeys=' + lsCount);
+    var stripInfo = window.__notionLinuxStripped
+      ? (' stripped=' + window.__notionLinuxStripped.count + ' stripPrefixes=' + JSON.stringify(window.__notionLinuxStripped.prefixes))
+      : '';
+    console.log('[notion-debug] init host=' + host + ' href=' + (window.location && window.location.href || '') + ' getDirectory=' + hasGetDir + ' SharedWorker=' + hasSW + ' lsKeys=' + lsCount + stripInfo);
+
+    var navLogs = 0;
+    ['pushState', 'replaceState'].forEach(function (fn) {
+      try {
+        var orig = history[fn];
+        if (typeof orig === 'function') {
+          history[fn] = function () {
+            if (navLogs < 20) {
+              navLogs++;
+              console.log('[notion-debug] history.' + fn + ' #' + navLogs + ' -> ' + String(arguments[2] || ''));
+            }
+            return orig.apply(this, arguments);
+          };
+        }
+      } catch (_) {}
+    });
+
     window.addEventListener('error', function (e) {
       console.error('[notion-debug] error:', e.message, e.filename, e.lineno);
     });
@@ -127,6 +153,139 @@ pub fn notion_init_script() -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Parses `NOTION_LINUX_STRIP_LS_PREFIXES` (comma-separated prefixes, or `*`
+/// for all keys) for bisecting `localStorage` boot issues (#9).
+pub fn parse_strip_ls_prefixes(raw: Option<&str>) -> Vec<String> {
+    let Some(raw) = raw else {
+        return Vec::new();
+    };
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+pub fn build_strip_ls_script(prefixes: &[String]) -> Option<String> {
+    if prefixes.is_empty() {
+        return None;
+    }
+    let prefixes_json = serde_json::to_string(prefixes).ok()?;
+    Some(format!(
+        r#"(function () {{
+  try {{
+    var host = (window.location && window.location.hostname || '').toLowerCase();
+    var isNotion =
+      host === 'notion.so' ||
+      host === 'notion.com' ||
+      host.endsWith('.notion.so') ||
+      host.endsWith('.notion.com');
+    if (!isNotion) return;
+
+    var prefixes = {prefixes_json};
+    var stripAll = prefixes.indexOf('*') !== -1;
+    var matches = function (key) {{
+      if (typeof key !== 'string') return false;
+      if (stripAll) return true;
+      for (var i = 0; i < prefixes.length; i++) {{
+        if (key.indexOf(prefixes[i]) === 0) return true;
+      }}
+      return false;
+    }};
+
+    var storage = window.localStorage;
+    if (!storage) return;
+    var matchedCount = 0;
+    for (var i = 0; i < storage.length; i++) {{
+      if (matches(storage.key(i))) matchedCount++;
+    }}
+    window.__notionLinuxStripped = {{ count: matchedCount, prefixes: prefixes }};
+
+    var visibleKeys = function () {{
+      var keys = [];
+      for (var i = 0; i < storage.length; i++) {{
+        var k = storage.key(i);
+        if (!matches(k)) keys.push(k);
+      }}
+      return keys;
+    }};
+
+    var proxy = new Proxy(storage, {{
+      get: function (target, prop) {{
+        if (prop === 'length') return visibleKeys().length;
+        if (prop === 'getItem') {{
+          return function (key) {{
+            return matches(String(key)) ? null : target.getItem(key);
+          }};
+        }}
+        if (prop === 'setItem') {{
+          return function (key, value) {{
+            if (matches(String(key))) return;
+            return target.setItem(key, value);
+          }};
+        }}
+        if (prop === 'removeItem') {{
+          return function (key) {{
+            if (matches(String(key))) return;
+            return target.removeItem(key);
+          }};
+        }}
+        if (prop === 'clear') {{
+          return function () {{
+            var keys = visibleKeys();
+            for (var i = 0; i < keys.length; i++) target.removeItem(keys[i]);
+          }};
+        }}
+        if (prop === 'key') {{
+          return function (index) {{
+            var keys = visibleKeys();
+            return (index >= 0 && index < keys.length) ? keys[index] : null;
+          }};
+        }}
+        if (typeof prop === 'string' && matches(prop)) return undefined;
+        var val = target[prop];
+        return typeof val === 'function' ? val.bind(target) : val;
+      }},
+      set: function (target, prop, value) {{
+        if (typeof prop === 'string' && matches(prop)) return true;
+        target[prop] = value;
+        return true;
+      }},
+      deleteProperty: function (target, prop) {{
+        if (typeof prop === 'string' && matches(prop)) return true;
+        delete target[prop];
+        return true;
+      }},
+      has: function (target, prop) {{
+        if (typeof prop === 'string' && matches(prop)) return false;
+        return prop in target;
+      }},
+      ownKeys: function (target) {{
+        return Reflect.ownKeys(target).filter(function (k) {{
+          return typeof k !== 'string' || !matches(k);
+        }});
+      }},
+      getOwnPropertyDescriptor: function (target, prop) {{
+        if (typeof prop === 'string' && matches(prop)) return undefined;
+        return Reflect.getOwnPropertyDescriptor(target, prop);
+      }}
+    }});
+
+    Object.defineProperty(window, 'localStorage', {{
+      configurable: true,
+      get: function () {{ return proxy; }}
+    }});
+  }} catch (_) {{}}
+}})();"#
+    ))
+}
+
+pub fn notion_strip_ls_script() -> Option<String> {
+    let raw = std::env::var("NOTION_LINUX_STRIP_LS_PREFIXES").ok();
+    let prefixes = parse_strip_ls_prefixes(raw.as_deref());
+    build_strip_ls_script(&prefixes)
 }
 
 pub fn notion_debug_init_script() -> Option<&'static str> {
@@ -219,6 +378,9 @@ mod tests {
         assert!(should_disable_opfs_page_cache(Some("0")));
         assert!(!should_disable_opfs_page_cache(Some("1")));
         assert!(!should_disable_opfs_page_cache(Some("true")));
+        assert!(NOTION_COMPAT_INIT_SCRIPT.contains("OPFS:PageCache:"));
+        assert!(NOTION_COMPAT_INIT_SCRIPT.contains("boot:gate:sqlite_preload"));
+        assert!(NOTION_COMPAT_INIT_SCRIPT.contains("LRU:KeyValueStore2:lastVisitedRoute"));
     }
 
     #[test]
@@ -257,5 +419,17 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_strip_ls_prefixes_and_builds_script() {
+        assert!(parse_strip_ls_prefixes(None).is_empty());
+        assert!(parse_strip_ls_prefixes(Some(" ,  , ")).is_empty());
+        let prefixes = parse_strip_ls_prefixes(Some(" LRU:KeyValueStore2:lastVisited , statsig. "));
+        assert_eq!(prefixes, vec!["LRU:KeyValueStore2:lastVisited", "statsig."]);
+        assert!(build_strip_ls_script(&[]).is_none());
+        let script = build_strip_ls_script(&prefixes).unwrap();
+        assert!(script.contains("LRU:KeyValueStore2:lastVisited"));
+        assert!(script.contains("statsig."));
     }
 }
