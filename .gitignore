@@ -1,7 +1,7 @@
-# Rust / Cargo / Tauri
-/src-tauri/target/
-/src-tauri/gen/
-**/*.rs.bk
+# Node / Electron
+/node_modules/
+/dist-packages/
+npm-debug.log*
 
 # OS / Editor
 .DS_Store

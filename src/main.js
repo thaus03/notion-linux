@@ -1,0 +1,662 @@
+'use strict';
+
+const os = require('node:os');
+const path = require('node:path');
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  globalShortcut,
+  ipcMain,
+  nativeImage,
+  session,
+  shell,
+} = require('electron');
+
+const { applyLinuxGpuCompat } = require('./gpu');
+const {
+  DEFAULT_NOTION_URL,
+  isInAppUrl,
+  isPopupInApp,
+  notionDeepLinkToHttps,
+  extractDeepLinkFromArgv,
+} = require('./routing');
+const {
+  loadPreferences,
+  savePreferences,
+  clampZoom,
+  toElectronAccelerator,
+} = require('./prefs');
+const { TabManager } = require('./tabs');
+
+const PREFS_DIR = path.join(os.homedir(), '.config', 'dev.thaus03.notion-linux');
+const PREFS_FILE = path.join(PREFS_DIR, 'preferences.json');
+const ICON_PATH = path.join(__dirname, '..', 'assets', 'icons', 'icon.png');
+const TRAY_ICON_PATH = path.join(__dirname, '..', 'assets', 'icons', '32x32.png');
+
+app.setName('Notion Linux');
+applyLinuxGpuCompat(app);
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+  process.exit(0);
+}
+
+let currentPrefs = loadPreferences(PREFS_FILE);
+let shortcutWarning = null;
+let mainWindow = null;
+let tabManager = null;
+let prefsWindow = null;
+let tray = null;
+let isQuitting = false;
+let pendingDeepLink = extractDeepLinkFromArgv(process.argv);
+const secondaryWindows = new Set();
+
+function cleanUserAgent(rawUa) {
+  return rawUa
+    .replace(/\s+Electron\/[\d.]+/g, '')
+    .replace(/\s+notion-linux\/[\d.]+/gi, '')
+    .replace(/\s+Notion Linux\/[\d.]+/gi, '');
+}
+
+function showAndFocusMain() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow(DEFAULT_NOTION_URL);
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function toggleMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow(DEFAULT_NOTION_URL);
+    return;
+  }
+  if (mainWindow.isVisible() && mainWindow.isFocused()) {
+    mainWindow.hide();
+    if (tabManager && currentPrefs.inactive_tab_unload_secs > 0) {
+      tabManager.unloadAllInactiveTabs();
+    }
+  } else {
+    showAndFocusMain();
+  }
+}
+
+function handleDeepLink(url) {
+  if (!url) return;
+  showAndFocusMain();
+  if (tabManager) {
+    tabManager.newTab(url);
+  }
+}
+
+function registerConfiguredGlobalShortcut() {
+  globalShortcut.unregisterAll();
+  shortcutWarning = null;
+  const raw = currentPrefs.global_shortcut;
+  if (!raw) return;
+
+  const accelerator = toElectronAccelerator(raw);
+  if (!accelerator) return;
+
+  try {
+    const ok = globalShortcut.register(accelerator, () => toggleMainWindow());
+    if (!ok) {
+      shortcutWarning = `Não foi possível registrar o atalho global "${raw}" (pode já estar em uso ou bloqueado pelo Wayland).`;
+    }
+  } catch (err) {
+    shortcutWarning = `Atalho inválido "${raw}": ${err.message || err}`;
+  }
+}
+
+function attachInputShortcuts(wc, { isTab = false, win = null } = {}) {
+  wc.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+    const ctrl = input.control && !input.alt && !input.meta;
+    const key = (input.key || '').toLowerCase();
+
+    if (input.key === 'F11') {
+      const targetWin = win || mainWindow;
+      if (targetWin && !targetWin.isDestroyed()) {
+        event.preventDefault();
+        targetWin.setFullScreen(!targetWin.isFullScreen());
+      }
+      return;
+    }
+
+    if (input.key === 'F5' || (ctrl && key === 'r')) {
+      event.preventDefault();
+      if (isTab && tabManager) {
+        tabManager.reloadActive(Boolean(input.shift));
+      } else if (input.shift) {
+        wc.reloadIgnoringCache();
+      } else {
+        wc.reload();
+      }
+      return;
+    }
+
+    if (input.alt && !input.control && !input.meta && input.key === 'ArrowLeft') {
+      event.preventDefault();
+      if (isTab && tabManager) tabManager.goBack();
+      else if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+      return;
+    }
+
+    if (input.alt && !input.control && !input.meta && input.key === 'ArrowRight') {
+      event.preventDefault();
+      if (isTab && tabManager) tabManager.goForward();
+      else if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+      return;
+    }
+
+    if (!ctrl) return;
+
+    if (key === 't' && !input.shift) {
+      event.preventDefault();
+      showAndFocusMain();
+      if (tabManager) tabManager.newTab(DEFAULT_NOTION_URL);
+      return;
+    }
+
+    if (key === 'n' && !input.shift) {
+      event.preventDefault();
+      createSecondaryWindow(DEFAULT_NOTION_URL);
+      return;
+    }
+
+    if (key === 'w' && !input.shift) {
+      event.preventDefault();
+      if (isTab && tabManager) {
+        tabManager.closeTab();
+      } else if (win && !win.isDestroyed()) {
+        win.close();
+      }
+      return;
+    }
+
+    if (key === 'tab' && isTab && tabManager) {
+      event.preventDefault();
+      tabManager.switchRelative(input.shift ? -1 : 1);
+      return;
+    }
+
+    if (key === ',' && !input.shift) {
+      event.preventDefault();
+      openPreferencesWindow();
+      return;
+    }
+
+    if (key === '=' || key === '+') {
+      event.preventDefault();
+      if (isTab && tabManager) {
+        tabManager.adjustZoom(0.1);
+      } else {
+        wc.setZoomFactor(clampZoom(wc.getZoomFactor() + 0.1));
+      }
+      return;
+    }
+
+    if (key === '-') {
+      event.preventDefault();
+      if (isTab && tabManager) {
+        tabManager.adjustZoom(-0.1);
+      } else {
+        wc.setZoomFactor(clampZoom(wc.getZoomFactor() - 0.1));
+      }
+      return;
+    }
+
+    if (key === '0') {
+      event.preventDefault();
+      if (isTab && tabManager) {
+        tabManager.resetZoom(currentPrefs.default_zoom);
+      } else {
+        wc.setZoomFactor(currentPrefs.default_zoom);
+      }
+      return;
+    }
+
+    if (isTab && tabManager && !input.shift && key >= '1' && key <= '9') {
+      event.preventDefault();
+      tabManager.selectByIndex(Number(key) - 1);
+    }
+  });
+}
+
+function createSecondaryWindow(url, { isPopup = false } = {}) {
+  const win = new BrowserWindow({
+    width: isPopup ? 560 : 1200,
+    height: isPopup ? 700 : 820,
+    minWidth: 420,
+    minHeight: 420,
+    title: isPopup ? 'Autenticação — Notion Linux' : 'Notion Linux',
+    icon: ICON_PATH,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true,
+    },
+  });
+
+  const wc = win.webContents;
+  wc.setZoomFactor(currentPrefs.default_zoom);
+  wc.on('did-finish-load', () => {
+    wc.setZoomFactor(currentPrefs.default_zoom);
+  });
+
+  wc.on('will-navigate', (event, targetUrl) => {
+    if (!isInAppUrl(targetUrl)) {
+      event.preventDefault();
+      shell.openExternal(targetUrl).catch(() => {});
+    }
+  });
+
+  wc.setWindowOpenHandler(({ url: targetUrl }) => {
+    if (isPopupInApp(targetUrl)) {
+      createSecondaryWindow(targetUrl, { isPopup: true });
+    } else if (targetUrl && (targetUrl.startsWith('http://') || targetUrl.startsWith('https://'))) {
+      shell.openExternal(targetUrl).catch(() => {});
+    }
+    return { action: 'deny' };
+  });
+
+  attachInputShortcuts(wc, { isTab: false, win });
+
+  secondaryWindows.add(win);
+  win.on('closed', () => secondaryWindows.delete(win));
+  win.loadURL(url || DEFAULT_NOTION_URL);
+  return win;
+}
+
+function openPreferencesWindow() {
+  if (prefsWindow && !prefsWindow.isDestroyed()) {
+    prefsWindow.show();
+    prefsWindow.focus();
+    return;
+  }
+
+  prefsWindow = new BrowserWindow({
+    width: 560,
+    height: 600,
+    minWidth: 480,
+    minHeight: 540,
+    resizable: true,
+    title: 'Preferências — Notion Linux',
+    icon: ICON_PATH,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload-prefs.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  prefsWindow.on('closed', () => {
+    prefsWindow = null;
+  });
+  prefsWindow.loadFile(path.join(__dirname, 'preferences.html'));
+}
+
+function createMainWindow(initialUrl) {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 800,
+    minHeight: 600,
+    title: 'Notion Linux',
+    icon: ICON_PATH,
+    show: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  tabManager = new TabManager(mainWindow, {
+    getDefaultZoom: () => currentPrefs.default_zoom,
+    openPopup: (url) => createSecondaryWindow(url, { isPopup: true }),
+    attachInputShortcuts,
+    onCloseLastTab: () => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.close();
+      }
+    },
+  });
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && currentPrefs.minimize_to_tray) {
+      event.preventDefault();
+      mainWindow.hide();
+      if (tabManager && currentPrefs.inactive_tab_unload_secs > 0) {
+        tabManager.unloadAllInactiveTabs();
+      }
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    tabManager = null;
+  });
+
+  tabManager.newTab(initialUrl || DEFAULT_NOTION_URL);
+}
+
+function buildAppMenu() {
+  const template = [
+    {
+      label: 'Arquivo',
+      submenu: [
+        {
+          label: 'Nova aba',
+          accelerator: 'CmdOrCtrl+T',
+          click: () => {
+            showAndFocusMain();
+            if (tabManager) tabManager.newTab(DEFAULT_NOTION_URL);
+          },
+        },
+        {
+          label: 'Nova janela',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => createSecondaryWindow(DEFAULT_NOTION_URL),
+        },
+        {
+          label: 'Fechar aba',
+          accelerator: 'CmdOrCtrl+W',
+          click: () => {
+            const focused = BrowserWindow.getFocusedWindow();
+            if (focused === mainWindow && tabManager) {
+              tabManager.closeTab();
+            } else if (focused) {
+              focused.close();
+            }
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Preferências...',
+          accelerator: 'CmdOrCtrl+,',
+          click: () => openPreferencesWindow(),
+        },
+        { type: 'separator' },
+        {
+          label: 'Sair',
+          accelerator: 'CmdOrCtrl+Q',
+          click: () => {
+            isQuitting = true;
+            app.quit();
+          },
+        },
+      ],
+    },
+    {
+      label: 'Editar',
+      submenu: [
+        { role: 'undo', label: 'Desfazer' },
+        { role: 'redo', label: 'Refazer' },
+        { type: 'separator' },
+        { role: 'cut', label: 'Recortar' },
+        { role: 'copy', label: 'Copiar' },
+        { role: 'paste', label: 'Colar' },
+        { role: 'selectAll', label: 'Selecionar tudo' },
+      ],
+    },
+    {
+      label: 'Exibir',
+      submenu: [
+        {
+          label: 'Recarregar',
+          accelerator: 'CmdOrCtrl+R',
+          click: () => {
+            const focused = BrowserWindow.getFocusedWindow();
+            if (focused === mainWindow && tabManager) {
+              tabManager.reloadActive(false);
+            } else if (focused) {
+              focused.webContents.reload();
+            }
+          },
+        },
+        {
+          label: 'Forçar recarregamento',
+          accelerator: 'CmdOrCtrl+Shift+R',
+          click: () => {
+            const focused = BrowserWindow.getFocusedWindow();
+            if (focused === mainWindow && tabManager) {
+              tabManager.reloadActive(true);
+            } else if (focused) {
+              focused.webContents.reloadIgnoringCache();
+            }
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Aumentar zoom',
+          accelerator: 'CmdOrCtrl+Plus',
+          click: () => {
+            const focused = BrowserWindow.getFocusedWindow();
+            if (focused === mainWindow && tabManager) {
+              tabManager.adjustZoom(0.1);
+            } else if (focused) {
+              focused.webContents.setZoomFactor(
+                clampZoom(focused.webContents.getZoomFactor() + 0.1)
+              );
+            }
+          },
+        },
+        {
+          label: 'Diminuir zoom',
+          accelerator: 'CmdOrCtrl+-',
+          click: () => {
+            const focused = BrowserWindow.getFocusedWindow();
+            if (focused === mainWindow && tabManager) {
+              tabManager.adjustZoom(-0.1);
+            } else if (focused) {
+              focused.webContents.setZoomFactor(
+                clampZoom(focused.webContents.getZoomFactor() - 0.1)
+              );
+            }
+          },
+        },
+        {
+          label: 'Zoom padrão',
+          accelerator: 'CmdOrCtrl+0',
+          click: () => {
+            const focused = BrowserWindow.getFocusedWindow();
+            if (focused === mainWindow && tabManager) {
+              tabManager.resetZoom(currentPrefs.default_zoom);
+            } else if (focused) {
+              focused.webContents.setZoomFactor(currentPrefs.default_zoom);
+            }
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Tela cheia',
+          accelerator: 'F11',
+          click: () => {
+            const focused = BrowserWindow.getFocusedWindow();
+            if (focused) focused.setFullScreen(!focused.isFullScreen());
+          },
+        },
+      ],
+    },
+    {
+      label: 'Navegação',
+      submenu: [
+        {
+          label: 'Voltar',
+          accelerator: 'Alt+Left',
+          click: () => {
+            const focused = BrowserWindow.getFocusedWindow();
+            if (focused === mainWindow && tabManager) {
+              tabManager.goBack();
+            } else if (focused && focused.webContents.navigationHistory.canGoBack()) {
+              focused.webContents.navigationHistory.goBack();
+            }
+          },
+        },
+        {
+          label: 'Avançar',
+          accelerator: 'Alt+Right',
+          click: () => {
+            const focused = BrowserWindow.getFocusedWindow();
+            if (focused === mainWindow && tabManager) {
+              tabManager.goForward();
+            } else if (focused && focused.webContents.navigationHistory.canGoForward()) {
+              focused.webContents.navigationHistory.goForward();
+            }
+          },
+        },
+        { type: 'separator' },
+        {
+          label: 'Próxima aba',
+          accelerator: 'Ctrl+Tab',
+          click: () => tabManager && tabManager.switchRelative(1),
+        },
+        {
+          label: 'Aba anterior',
+          accelerator: 'Ctrl+Shift+Tab',
+          click: () => tabManager && tabManager.switchRelative(-1),
+        },
+      ],
+    },
+  ];
+
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function setupTray() {
+  try {
+    const icon = nativeImage.createFromPath(TRAY_ICON_PATH);
+    tray = new Tray(icon);
+    tray.setToolTip('Notion Linux');
+    tray.on('click', () => toggleMainWindow());
+
+    const contextMenu = Menu.buildFromTemplate([
+      { label: 'Mostrar / Ocultar', click: () => toggleMainWindow() },
+      { type: 'separator' },
+      {
+        label: 'Nova aba',
+        click: () => {
+          showAndFocusMain();
+          if (tabManager) tabManager.newTab(DEFAULT_NOTION_URL);
+        },
+      },
+      { label: 'Nova janela', click: () => createSecondaryWindow(DEFAULT_NOTION_URL) },
+      { label: 'Preferências...', click: () => openPreferencesWindow() },
+      { type: 'separator' },
+      {
+        label: 'Sair',
+        click: () => {
+          isQuitting = true;
+          app.quit();
+        },
+      },
+    ]);
+    tray.setContextMenu(contextMenu);
+  } catch (err) {
+    console.warn('[notion-linux] tray unavailable:', err.message || err);
+  }
+}
+
+function setupIpc() {
+  ipcMain.handle('tabs:list', () => (tabManager ? tabManager.listInfo() : []));
+  ipcMain.handle('tabs:select', (_event, id) => {
+    if (tabManager) tabManager.selectTab(id);
+  });
+  ipcMain.handle('tabs:close', (_event, id) => {
+    if (tabManager) tabManager.closeTab(id);
+  });
+  ipcMain.handle('tabs:new', () => {
+    if (tabManager) tabManager.newTab(DEFAULT_NOTION_URL);
+  });
+
+  ipcMain.handle('prefs:get', () => ({
+    prefs: currentPrefs,
+    shortcut_warning: shortcutWarning,
+  }));
+
+  ipcMain.handle('prefs:save', (_event, nextPrefs) => {
+    currentPrefs = savePreferences(PREFS_FILE, nextPrefs);
+    registerConfiguredGlobalShortcut();
+    if (tabManager) {
+      tabManager.applyDefaultZoomToAll(currentPrefs.default_zoom);
+    }
+    for (const win of secondaryWindows) {
+      if (!win.isDestroyed()) {
+        win.webContents.setZoomFactor(currentPrefs.default_zoom);
+      }
+    }
+    return {
+      prefs: currentPrefs,
+      shortcut_warning: shortcutWarning,
+    };
+  });
+
+  ipcMain.handle('prefs:close', () => {
+    if (prefsWindow && !prefsWindow.isDestroyed()) {
+      prefsWindow.close();
+    }
+  });
+}
+
+app.on('second-instance', (_event, argv) => {
+  const link = extractDeepLinkFromArgv(argv);
+  if (link) {
+    handleDeepLink(link);
+  } else {
+    showAndFocusMain();
+  }
+});
+
+app.on('open-url', (event, rawUrl) => {
+  event.preventDefault();
+  const converted = notionDeepLinkToHttps(rawUrl);
+  if (converted) {
+    if (app.isReady()) {
+      handleDeepLink(converted);
+    } else {
+      pendingDeepLink = converted;
+    }
+  }
+});
+
+app.on('before-quit', () => {
+  isQuitting = true;
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+});
+
+app.on('window-all-closed', () => {
+  if (isQuitting || !currentPrefs.minimize_to_tray) {
+    app.quit();
+  }
+});
+
+app.whenReady().then(() => {
+  app.setAsDefaultProtocolClient('notion');
+  session.defaultSession.setUserAgent(cleanUserAgent(session.defaultSession.getUserAgent()));
+
+  setupIpc();
+  buildAppMenu();
+  setupTray();
+  registerConfiguredGlobalShortcut();
+
+  createMainWindow(pendingDeepLink || DEFAULT_NOTION_URL);
+  pendingDeepLink = null;
+
+  setInterval(() => {
+    if (tabManager && currentPrefs.inactive_tab_unload_secs > 0) {
+      tabManager.unloadStaleTabs(currentPrefs.inactive_tab_unload_secs);
+    }
+  }, 10_000).unref();
+});

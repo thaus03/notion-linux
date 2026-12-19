@@ -1,91 +1,71 @@
 # Notion Linux
 
-Cliente desktop não oficial e leve para o Notion no Linux, construído com **Tauri v2** (Rust + WebKitGTK) e empacotado nativamente em **`.deb`** e **`.rpm`**.
+Cliente desktop não oficial para o [Notion](https://www.notion.so) no Linux, construído com **Electron (Chromium/Blink)** e distribuído em pacotes nativos **`.deb`** e **`.rpm`**.
 
-> **Aviso:** Este é um projeto independente e não possui vínculo oficial com a Notion Labs, Inc.
+> Projeto independente, não afiliado à Notion Labs, Inc.
 
-## Recursos (v0.2)
+## Recursos
 
-- **Notion Web em janela desktop dedicada** (`app.notion.com`) com persistência de sessão e cookies em `~/.local/share/dev.thaus03.notion-linux`.
-- **Barra de abas integrada:** crie, alterne e feche múltiplas abas na janela principal (`Ctrl+T`, `Ctrl+W`, `Ctrl+PageDown`, `Ctrl+PageUp` ou pelos botões da barra) com títulos sincronizados.
-- **Atalho global do sistema:** pressione `Ctrl+Alt+N` (configurável) para mostrar, focar ou ocultar a janela principal de qualquer aplicativo (no Wayland, o compositor pode restringir atalhos globais).
-- **Preferências persistentes (`Ctrl+,`):** interface dedicada para configurar minimizar para a bandeja, zoom padrão (50%–250%) e atalho global, salvos em `~/.config/dev.thaus03.notion-linux/preferences.json`.
-- **Login OAuth (Google, Apple, Microsoft, SSO):** popups de autenticação abrem em janela secundária focada compartilhando a mesma sessão.
-- **Links externos no navegador padrão:** navegações e `target="_blank"` fora do Notion/OAuth abrem automaticamente no navegador do sistema.
-- **Bandeja do sistema (tray):** fechar a janela principal minimiza para a bandeja (configurável em Preferências ou via `--no-tray-minimize`).
-- **Múltiplas janelas:** abra janelas adicionais (`Ctrl+N` ou pela bandeja) compartilhando a sessão.
-- **Protocolo `notion://`:** instância única que intercepta links `notion://...` e navega diretamente para a página correspondente.
-- **Atalhos de teclado:**
-  - `Ctrl+T` — Nova aba
-  - `Ctrl+PageDown` / `Ctrl+PageUp` — Próxima aba / Aba anterior
-  - `Ctrl+N` — Nova janela
-  - `Ctrl+W` — Fechar aba / janela
-  - `Ctrl+,` — Preferências
-  - `Ctrl+Q` — Sair
-  - `Ctrl+Alt+N` — Atalho global (mostrar / ocultar)
-  - `Alt+Left` / `Alt+Right` — Voltar / Avançar
-  - `Ctrl+R` — Recarregar
-  - `Alt+Home` — Ir para a página inicial
-  - `Ctrl+=` / `Ctrl+-` / `Ctrl+0` — Zoom (+ / - / padrão)
-  - `F11` — Tela cheia
-- **Compatibilidade de GPU (Wayland + NVIDIA, VPS/VM sem GPU e xrdp):** detecta automaticamente Wayland com NVIDIA, ausência de nó de renderização DRM (`/dev/dri/renderD*`) ou sessão `xrdp`, definindo `WEBKIT_DISABLE_DMABUF_RENDERER=1` para evitar tela branca e reduzir CPU/RAM em renderização por software.
-  - Forçar modo de compatibilidade: `notion-linux --gpu-compat` (ou `NOTION_LINUX_DISABLE_DMABUF=1`)
-  - Desativar detecção automática: `NOTION_LINUX_KEEP_DMABUF=1`
-- **Recuperação de dados locais (manter login):** o app desativa automaticamente o cache experimental `OPFS:PageCache` (`shared-worker`) do Notion no WebKitGTK para evitar travamentos em reaberturas e múltiplas abas (`NOTION_LINUX_ALLOW_OPFS_CACHE=1` para reativar). Se ainda houver travamento no carregamento, use **Arquivo → Limpar dados locais (manter login)** ou inicie com `notion-linux --reset-local-storage` (faz backup automático de `localstorage/` preservando `cookies`).
+- **Motor Chromium/Blink (Electron):** renderização, `IndexedDB`, `OPFS`, `Service Worker` e sincronização do Notion Web idênticos ao Chrome/cliente oficial Windows.
+- **Sessão persistente:** login, cookies e preferências preservados entre execuções.
+- **Barra de abas integrada:** múltiplas páginas na janela principal (`Ctrl+T`, `Ctrl+W`, `Ctrl+Tab`, `Ctrl+Shift+Tab`, `Ctrl+1..9`), exibida automaticamente a partir de 2 abas.
+- **Descarregamento automático de abas inativas:** libera o processo de renderização de abas em segundo plano após 30 s (configurável em Preferências: 15 s a 5 min, ou desativado) e recarrega URL e zoom ao voltar sem perder login.
+- **Múltiplas janelas e popups OAuth:** `Ctrl+N` abre nova janela; fluxos de login (Google, Apple, Microsoft, SSO/Okta/Auth0) abrem dentro do app; links externos abrem no navegador padrão do sistema.
+- **Bandeja do sistema (Tray):** minimizar para a bandeja ao fechar, alternar visibilidade, abrir abas/janelas e acessar Preferências.
+- **Atalho global:** mostrar/ocultar a janela principal de qualquer lugar (`Ctrl+Alt+N` por padrão, configurável em Preferências).
+- **Preferências persistentes (`Ctrl+,`):** salvas em `~/.config/dev.thaus03.notion-linux/preferences.json`.
+- **Protocolo `notion://` e instância única:** links `notion://` abrem diretamente no cliente já em execução.
+- **Fallback automático de GPU:** detecta ambientes sem render node em `/dev/dri`, sessões `xrdp` ou Wayland + NVIDIA e ativa renderização por software automaticamente (também controlável via `--gpu-compat`, `NOTION_LINUX_GPU_COMPAT=1` ou `NOTION_LINUX_KEEP_GPU=1`).
+
+## Atalhos
+
+| Atalho | Ação |
+| :--- | :--- |
+| `Ctrl+Alt+N` | Mostrar / ocultar janela (global, configurável) |
+| `Ctrl+T` | Nova aba |
+| `Ctrl+W` | Fechar aba (ou janela) |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Próxima aba / aba anterior |
+| `Ctrl+1` … `Ctrl+9` | Ir para aba específica |
+| `Ctrl+N` | Nova janela |
+| `Ctrl+,` | Abrir Preferências |
+| `Ctrl+R` / `F5` | Recarregar |
+| `Ctrl+Shift+R` | Forçar recarregamento ignorando cache |
+| `Alt+←` / `Alt+→` | Voltar / Avançar |
+| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Aumentar / Diminuir / Zoom padrão |
+| `F11` | Alternar tela cheia |
+| `Ctrl+Q` | Sair completamente |
 
 ## Instalação
 
-Baixe o pacote `.deb` (Ubuntu/Debian) ou `.rpm` (Fedora/RHEL/openSUSE) na página de [Releases](https://github.com/thaus03/notion-linux/releases):
+### Debian / Ubuntu (`.deb`)
 
 ```bash
-# Ubuntu / Debian
-sudo apt install ./notion-linux_*.deb
-
-# Fedora / RHEL
-sudo dnf install ./notion-linux-*.rpm
+sudo apt install ./notion-linux_0.3.0_amd64.deb
 ```
 
-## Desenvolvimento e build local
-
-### Pré-requisitos (Ubuntu / Debian)
+### Fedora / RHEL / openSUSE (`.rpm`)
 
 ```bash
-sudo apt-get update
-sudo apt-get install -y \
-  libwebkit2gtk-4.1-dev \
-  libgtk-3-dev \
-  libayatana-appindicator3-dev \
-  librsvg2-dev \
-  libssl-dev \
-  patchelf \
-  rpm \
-  pkg-config
+sudo dnf install ./notion-linux-0.3.0-1.x86_64.rpm
 ```
 
-### Executar e testar
+## Desenvolvimento e Build
+
+Pré-requisitos: Node.js 20+ (recomendado 22), `npm`, `fakeroot` e `rpm` (para empacotamento `.rpm`).
 
 ```bash
-cd src-tauri
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo run
+npm ci
+npm run check
+npm test
+npm start
 ```
 
-### Gerar pacotes `.deb` e `.rpm`
+Para gerar os pacotes `.deb` e `.rpm` localmente em `dist-packages/`:
 
 ```bash
-cargo install tauri-cli --version "^2" --locked
-cargo tauri build --bundles deb,rpm
+npm run build:linux
 ```
-
-Os pacotes são gerados em `src-tauri/target/release/bundle/deb/` e `src-tauri/target/release/bundle/rpm/`.
-
-## Limitações conhecidas
-
-- **Recursos proprietários do app oficial Windows/macOS:** o cache offline proprietário em SQLite e a captura de áudio do *AI Meeting Notes* não existem em clientes web externos.
-- **Uso de memória e abas inativas:** o pacote instalado é ~3 MiB (vs. >100 MiB no Electron), a barra de abas usa GTK3 nativo (sem processo WebKit extra) e o WebKitGTK roda com `CacheModel::DocumentBrowser`, `MemoryPressureSettings` no `WebKitNetworkProcess` (padrão `256` MiB via `NOTION_LINUX_WEBKIT_MEMORY_LIMIT_MB`, `0` para desativar), page-cache desativado e WebGL desativado apenas no modo sem GPU. Abas inativas são descarregadas automaticamente após 30 s (configurável em **Preferências** ou sob demanda em **Navegação → Descarregar abas inativas agora**), recarregando a URL salva ao voltar sem perder o login. O custo base da aba ativa continua limitado pelo próprio Notion Web (SPA JavaScript/DOM + `WebKitNetworkProcess`).
-- **Ambientes sem GPU (VPS / VM / xrdp):** o app desativa automaticamente o renderizador DMABUF do WebKitGTK quando não há `/dev/dri/renderD*` ou sob `xrdp`, evitando renderização OpenGL por software (`llvmpipe`) que eleva o uso de CPU em repouso.
 
 ## Licença
 
-[MIT](LICENSE)
+MIT — veja [LICENSE](LICENSE).

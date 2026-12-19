@@ -5,9 +5,6 @@ on:
     branches: [main]
   pull_request:
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   check-and-bundle:
     runs-on: ubuntu-22.04
@@ -15,67 +12,38 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
-
-      - name: Install Linux Tauri dependencies
+      - name: Install Linux packaging dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libgtk-3-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            libssl-dev \
-            patchelf \
-            rpm \
-            pkg-config
+          sudo apt-get install -y rpm fakeroot
 
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          workspaces: src-tauri -> target
+          node-version: '22'
+          cache: 'npm'
 
-      - name: Format check
-        working-directory: src-tauri
-        run: cargo fmt --all -- --check
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Clippy
-        working-directory: src-tauri
-        run: cargo clippy --all-targets -- -D warnings
+      - name: Syntax check
+        run: npm run check
 
-      - name: Unit tests
-        working-directory: src-tauri
-        run: cargo test
-
-      - name: Download Tauri CLI
-        run: |
-          curl -fsSL "https://github.com/tauri-apps/tauri/releases/download/tauri-cli-v2.13.1/cargo-tauri-x86_64-unknown-linux-gnu.tgz" -o /tmp/cargo-tauri.tgz
-          tar -xzf /tmp/cargo-tauri.tgz -C /tmp
-          chmod +x /tmp/cargo-tauri
+      - name: Run unit tests
+        run: npm test
 
       - name: Build .deb and .rpm bundles
-        run: /tmp/cargo-tauri build --bundles deb,rpm
+        run: npm run build:linux
 
-      - name: Normalize package filenames
+      - name: Verify generated bundles
         run: |
-          set -euo pipefail
-          for f in src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/rpm/*.rpm; do
-            dir=$(dirname "$f")
-            base=$(basename "$f")
-            new_base="${base/Notion Linux/notion-linux}"
-            if [ "$base" != "$new_base" ]; then
-              mv "$f" "$dir/$new_base"
-            fi
-          done
-          ls -lh src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/rpm/*.rpm
+          ls -lh dist-packages/*.deb dist-packages/*.rpm
 
-      - name: Upload Linux packages
+      - name: Upload bundle artifacts
         uses: actions/upload-artifact@v4
         with:
           name: notion-linux-packages
           path: |
-            src-tauri/target/release/bundle/deb/notion-linux_*.deb
-            src-tauri/target/release/bundle/rpm/notion-linux-*.rpm
+            dist-packages/*.deb
+            dist-packages/*.rpm
+          if-no-files-found: error

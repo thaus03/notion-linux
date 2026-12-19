@@ -1,0 +1,64 @@
+{
+  "name": "notion-linux",
+  "version": "0.3.0",
+  "description": "Cliente desktop não oficial para o Notion no Linux",
+  "main": "src/main.js",
+  "license": "MIT",
+  "author": "thaus03",
+  "homepage": "https://github.com/thaus03/notion-linux",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thaus03/notion-linux.git"
+  },
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "check": "node --check src/main.js && node --check src/routing.js && node --check src/prefs.js && node --check src/gpu.js && node --check src/tab-model.js && node --check src/tabs.js && node --check src/preload-tabbar.js && node --check src/preload-prefs.js",
+    "build:linux": "electron-builder --linux deb rpm"
+  },
+  "devDependencies": {
+    "electron": "^44.13.3",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "dev.thaus03.notion-linux",
+    "productName": "Notion Linux",
+    "executableName": "notion-linux",
+    "directories": {
+      "output": "dist-packages"
+    },
+    "files": [
+      "src/**/*",
+      "assets/icons/**/*",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "deb",
+        "rpm"
+      ],
+      "maintainer": "thaus03 <thaus03@users.noreply.github.com>",
+      "vendor": "thaus03",
+      "icon": "assets/icons/icon.png",
+      "category": "Office",
+      "synopsis": "Cliente desktop não oficial para o Notion no Linux",
+      "description": "Cliente desktop não oficial para o Notion no Linux construído com Electron (Chromium/Blink), com barra de abas, bandeja do sistema, atalho global e suporte ao protocolo notion://.",
+      "mimeTypes": [
+        "x-scheme-handler/notion"
+      ],
+      "desktop": {
+        "entry": {
+          "Name": "Notion Linux",
+          "GenericName": "Workspace",
+          "StartupWMClass": "notion-linux"
+        }
+      }
+    },
+    "deb": {
+      "artifactName": "notion-linux_${version}_${arch}.deb"
+    },
+    "rpm": {
+      "artifactName": "notion-linux-${version}-1.${arch}.rpm"
+    }
+  }
+}

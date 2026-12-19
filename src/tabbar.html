@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+  <style>
+    :root {
+      --bg: #f3f3f2;
+      --tab-bg: transparent;
+      --tab-hover: #e7e7e5;
+      --tab-active: #ffffff;
+      --border: #dcdcd9;
+      --text: #37352f;
+      --muted: #787774;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1e1e1e;
+        --tab-bg: transparent;
+        --tab-hover: #2c2c2c;
+        --tab-active: #191919;
+        --border: #333333;
+        --text: #e6e6e4;
+        --muted: #9b9a97;
+      }
+    }
+    * { box-sizing: border-box; user-select: none; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 36px;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, sans-serif;
+      font-size: 12.5px;
+    }
+    .bar {
+      display: flex;
+      align-items: center;
+      height: 36px;
+      padding: 4px 6px 0 6px;
+      gap: 4px;
+      border-bottom: 1px solid var(--border);
+    }
+    .tabs {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex: 1;
+      min-width: 0;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .tabs::-webkit-scrollbar { display: none; }
+    .tab {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      height: 31px;
+      min-width: 90px;
+      max-width: 220px;
+      padding: 0 8px 0 10px;
+      border-radius: 6px 6px 0 0;
+      background: var(--tab-bg);
+      color: var(--muted);
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-bottom: none;
+      flex-shrink: 0;
+    }
+    .tab:hover { background: var(--tab-hover); color: var(--text); }
+    .tab.active {
+      background: var(--tab-active);
+      color: var(--text);
+      border-color: var(--border);
+      font-weight: 500;
+    }
+    .tab.unloaded .title { opacity: 0.65; font-style: italic; }
+    .title {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .close {
+      border: none;
+      background: transparent;
+      color: inherit;
+      width: 18px;
+      height: 18px;
+      border-radius: 4px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 13px;
+      line-height: 1;
+      padding: 0;
+      opacity: 0.7;
+    }
+    .close:hover { background: rgba(128, 128, 128, 0.25); opacity: 1; }
+    .add {
+      border: none;
+      background: transparent;
+      color: var(--text);
+      width: 26px;
+      height: 26px;
+      border-radius: 5px;
+      cursor: pointer;
+      font-size: 16px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-bottom: 4px;
+    }
+    .add:hover { background: var(--tab-hover); }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <div id="tabs" class="tabs"></div>
+    <button id="add" class="add" title="Nova aba (Ctrl+T)">+</button>
+  </div>
+  <script>
+    const tabsEl = document.getElementById('tabs');
+    const addBtn = document.getElementById('add');
+
+    function render(tabs) {
+      tabsEl.innerHTML = '';
+      for (const tab of tabs) {
+        const el = document.createElement('div');
+        el.className = 'tab' + (tab.active ? ' active' : '') + (tab.unloaded ? ' unloaded' : '');
+        el.title = tab.unloaded ? `${tab.title} (descarregada para economizar RAM)` : tab.title;
+
+        const title = document.createElement('span');
+        title.className = 'title';
+        title.textContent = tab.title || 'Notion';
+        el.appendChild(title);
+
+        const close = document.createElement('button');
+        close.className = 'close';
+        close.textContent = '×';
+        close.title = 'Fechar aba (Ctrl+W)';
+        close.addEventListener('click', (e) => {
+          e.stopPropagation();
+          window.notionTabBar.closeTab(tab.id);
+        });
+        el.appendChild(close);
+
+        el.addEventListener('click', () => window.notionTabBar.selectTab(tab.id));
+        tabsEl.appendChild(el);
+      }
+    }
+
+    addBtn.addEventListener('click', () => window.notionTabBar.newTab());
+    window.notionTabBar.onUpdate(render);
+    window.notionTabBar.requestState().then(render).catch(() => {});
+  </script>
+</body>
+</html>
