@@ -8,7 +8,7 @@ use tauri::{
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
-use crate::routing::{is_in_app_url, is_popup_in_app, is_web_navigation_url};
+use crate::routing::{is_popup_in_app, is_web_navigation_url};
 
 static WINDOW_COUNTER: AtomicUsize = AtomicUsize::new(1);
 
@@ -91,7 +91,10 @@ pub fn spawn_notion_window(
                 .focused(true)
                 .window_features(features)
                 .on_navigation(move |nav_url| {
-                    if is_in_app_url(nav_url) {
+                    // Allow OAuth/SAML provider redirects inside the popup so callbacks
+                    // return to Notion; non-web schemes and external target=_blank links
+                    // open in the system browser.
+                    if is_web_navigation_url(nav_url) {
                         true
                     } else {
                         let _ = app_for_popup_nav
