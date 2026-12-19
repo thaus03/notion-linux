@@ -275,11 +275,21 @@ class TabManager {
         savedUrl = current;
       }
       try {
-        const entries = wc.navigationHistory
-          .getAllEntries()
-          .filter((e) => e && e.url && !e.url.startsWith('file:'));
-        const index = Math.min(wc.navigationHistory.getActiveIndex(), entries.length - 1);
-        if (entries.length > 0 && index >= 0) {
+        const rawEntries = wc.navigationHistory.getAllEntries();
+        const rawIndex = wc.navigationHistory.getActiveIndex();
+        const entries = [];
+        let keptUpToActive = 0;
+        for (let i = 0; i < rawEntries.length; i += 1) {
+          const entry = rawEntries[i];
+          if (entry && entry.url && !entry.url.startsWith('file:')) {
+            entries.push(entry);
+            if (i <= rawIndex) {
+              keptUpToActive += 1;
+            }
+          }
+        }
+        if (entries.length > 0) {
+          const index = Math.max(0, Math.min(keptUpToActive - 1, entries.length - 1));
           savedHistory = { entries, index };
         }
       } catch {
