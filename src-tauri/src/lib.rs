@@ -265,9 +265,12 @@ pub fn run() {
                 {
                     api.prevent_close();
                     let _ = window.hide();
+                } else {
+                    let _ = window.remove_menu();
                 }
             }
             WindowEvent::Destroyed => {
+                let _ = window.remove_menu();
                 window
                     .app_handle()
                     .state::<ZoomState>()
