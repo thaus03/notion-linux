@@ -91,6 +91,15 @@ test('prefs: sanitizes, persists, reloads, and converts accelerators', () => {
   assert.equal(prefs.toElectronAccelerator('Ctrl+Alt+N'), 'Control+Alt+N');
   assert.equal(prefs.toElectronAccelerator('Super+Shift+n'), 'Super+Shift+N');
   assert.equal(prefs.toElectronAccelerator(''), '');
+
+  assert.equal(
+    prefs.resolvePreferencesPath({ XDG_CONFIG_HOME: '/custom/cfg' }, '/home/tester'),
+    '/custom/cfg/dev.thaus03.notion-linux/preferences.json'
+  );
+  assert.equal(
+    prefs.resolvePreferencesPath({}, '/home/tester'),
+    '/home/tester/.config/dev.thaus03.notion-linux/preferences.json'
+  );
 });
 
 test('gpu: detects no-GPU, xrdp, Wayland+NVIDIA, and CLI overrides', () => {

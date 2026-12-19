@@ -1,6 +1,5 @@
 'use strict';
 
-const os = require('node:os');
 const path = require('node:path');
 const {
   app,
@@ -25,13 +24,13 @@ const {
 const {
   loadPreferences,
   savePreferences,
+  resolvePreferencesPath,
   clampZoom,
   toElectronAccelerator,
 } = require('./prefs');
 const { TabManager } = require('./tabs');
 
-const PREFS_DIR = path.join(os.homedir(), '.config', 'dev.thaus03.notion-linux');
-const PREFS_FILE = path.join(PREFS_DIR, 'preferences.json');
+const PREFS_FILE = resolvePreferencesPath();
 const ICON_PATH = path.join(__dirname, '..', 'assets', 'icons', 'icon.png');
 const TRAY_ICON_PATH = path.join(__dirname, '..', 'assets', 'icons', '32x32.png');
 

@@ -1,7 +1,16 @@
 'use strict';
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+
+const APP_CONFIG_DIR_NAME = 'dev.thaus03.notion-linux';
+
+function resolvePreferencesPath(env = process.env, homeDir = os.homedir()) {
+  const xdg = typeof env.XDG_CONFIG_HOME === 'string' ? env.XDG_CONFIG_HOME.trim() : '';
+  const baseDir = xdg && path.isAbsolute(xdg) ? xdg : path.join(homeDir, '.config');
+  return path.join(baseDir, APP_CONFIG_DIR_NAME, 'preferences.json');
+}
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 2.5;
@@ -120,5 +129,6 @@ module.exports = {
   sanitizePreferences,
   loadPreferences,
   savePreferences,
+  resolvePreferencesPath,
   toElectronAccelerator,
 };
