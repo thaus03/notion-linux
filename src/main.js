@@ -227,6 +227,64 @@ function attachInputShortcuts(wc, { isTab = false, win = null } = {}) {
   });
 }
 
+function popupWindowOptions() {
+  return {
+    width: 560,
+    height: 700,
+    minWidth: 420,
+    minHeight: 420,
+    title: 'Autenticação — Notion Linux',
+    icon: ICON_PATH,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true,
+    },
+  };
+}
+
+function attachWindowOpenPolicy(wc) {
+  wc.setWindowOpenHandler(({ url: targetUrl }) => {
+    if (isPopupInApp(targetUrl)) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: popupWindowOptions(),
+      };
+    }
+    if (targetUrl && (targetUrl.startsWith('http://') || targetUrl.startsWith('https://'))) {
+      shell.openExternal(targetUrl).catch(() => {});
+    }
+    return { action: 'deny' };
+  });
+
+  wc.on('did-create-window', (childWin) => {
+    configureSecondaryWindow(childWin);
+  });
+}
+
+function configureSecondaryWindow(win) {
+  const wc = win.webContents;
+  wc.setZoomFactor(currentPrefs.default_zoom);
+  wc.on('did-finish-load', () => {
+    wc.setZoomFactor(currentPrefs.default_zoom);
+  });
+
+  wc.on('will-navigate', (event, targetUrl) => {
+    if (!isInAppUrl(targetUrl)) {
+      event.preventDefault();
+      shell.openExternal(targetUrl).catch(() => {});
+    }
+  });
+
+  attachWindowOpenPolicy(wc);
+  attachInputShortcuts(wc, { isTab: false, win });
+
+  secondaryWindows.add(win);
+  win.on('closed', () => secondaryWindows.delete(win));
+  return win;
+}
+
 function createSecondaryWindow(url, { isPopup = false } = {}) {
   const win = new BrowserWindow({
     width: isPopup ? 560 : 1200,
@@ -243,32 +301,7 @@ function createSecondaryWindow(url, { isPopup = false } = {}) {
     },
   });
 
-  const wc = win.webContents;
-  wc.setZoomFactor(currentPrefs.default_zoom);
-  wc.on('did-finish-load', () => {
-    wc.setZoomFactor(currentPrefs.default_zoom);
-  });
-
-  wc.on('will-navigate', (event, targetUrl) => {
-    if (!isInAppUrl(targetUrl)) {
-      event.preventDefault();
-      shell.openExternal(targetUrl).catch(() => {});
-    }
-  });
-
-  wc.setWindowOpenHandler(({ url: targetUrl }) => {
-    if (isPopupInApp(targetUrl)) {
-      createSecondaryWindow(targetUrl, { isPopup: true });
-    } else if (targetUrl && (targetUrl.startsWith('http://') || targetUrl.startsWith('https://'))) {
-      shell.openExternal(targetUrl).catch(() => {});
-    }
-    return { action: 'deny' };
-  });
-
-  attachInputShortcuts(wc, { isTab: false, win });
-
-  secondaryWindows.add(win);
-  win.on('closed', () => secondaryWindows.delete(win));
+  configureSecondaryWindow(win);
   win.loadURL(url || DEFAULT_NOTION_URL);
   return win;
 }
@@ -321,7 +354,7 @@ function createMainWindow(initialUrl) {
 
   tabManager = new TabManager(mainWindow, {
     getDefaultZoom: () => currentPrefs.default_zoom,
-    openPopup: (url) => createSecondaryWindow(url, { isPopup: true }),
+    attachWindowOpenPolicy,
     attachInputShortcuts,
     onCloseLastTab: () => {
       if (mainWindow && !mainWindow.isDestroyed()) {

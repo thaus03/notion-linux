@@ -3,7 +3,7 @@
 const path = require('node:path');
 const { WebContentsView, shell } = require('electron');
 const { TabModel } = require('./tab-model');
-const { DEFAULT_NOTION_URL, isInAppUrl, isPopupInApp } = require('./routing');
+const { DEFAULT_NOTION_URL, isInAppUrl } = require('./routing');
 const { clampZoom } = require('./prefs');
 
 const TAB_BAR_HEIGHT = 36;
@@ -124,15 +124,7 @@ class TabManager {
       }
     });
 
-    wc.setWindowOpenHandler(({ url }) => {
-      if (isPopupInApp(url)) {
-        this.options.openPopup(url);
-      } else if (url && (url.startsWith('http://') || url.startsWith('https://'))) {
-        shell.openExternal(url).catch(() => {});
-      }
-      return { action: 'deny' };
-    });
-
+    this.options.attachWindowOpenPolicy(wc);
     this.options.attachInputShortcuts(wc, { isTab: true });
 
     this.win.contentView.addChildView(view);
