@@ -89,11 +89,16 @@ pub fn spawn_notion_window(
             let popup_label = next_window_label("popup");
             let app_for_popup_nav = app_for_popup.clone();
             let app_for_popup_new = app_for_popup.clone();
-            match WebviewWindowBuilder::new(&app_for_popup, &popup_label, WebviewUrl::External(url))
-                .title("Notion — Autenticação")
-                .inner_size(520.0, 680.0)
-                .focused(true)
-                .window_features(features)
+            let mut popup_builder =
+                WebviewWindowBuilder::new(&app_for_popup, &popup_label, WebviewUrl::External(url))
+                    .title("Notion — Autenticação")
+                    .inner_size(520.0, 680.0)
+                    .focused(true)
+                    .window_features(features);
+            if let Ok(popup_menu) = crate::build_app_menu(&app_for_popup) {
+                popup_builder = popup_builder.menu(popup_menu);
+            }
+            match popup_builder
                 .on_navigation(move |nav_url| {
                     // Allow OAuth/SAML provider redirects inside the popup so callbacks
                     // return to Notion; non-web schemes and external target=_blank links
