@@ -62,7 +62,7 @@ fn quit_app(app: &AppHandle) {
     app.exit(0);
 }
 
-fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let new_window = MenuItem::with_id(app, "new_window", "Nova janela", true, Some("Ctrl+N"))?;
     let close_window =
         MenuItem::with_id(app, "close_window", "Fechar janela", true, Some("Ctrl+W"))?;
@@ -197,8 +197,6 @@ pub fn run() {
             }
         }))
         .setup(move |app| {
-            let app_menu = build_app_menu(app.handle())?;
-            app.set_menu(app_menu)?;
             app.on_menu_event(|app, event| handle_menu_action(app, event.id().as_ref()));
 
             let tray_toggle =

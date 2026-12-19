@@ -59,11 +59,15 @@ pub fn spawn_notion_window(
 ) -> tauri::Result<WebviewWindow> {
     let app_for_nav = app.clone();
     let app_for_popup = app.clone();
+    // Build a fresh Menu per window on Linux/GTK so closed windows never leave
+    // stale pointer-keyed entries in muda's gtk_menubars map on address reuse.
+    let window_menu = crate::build_app_menu(app)?;
 
     let win = WebviewWindowBuilder::new(app, label, WebviewUrl::External(target_url))
         .title(title)
         .inner_size(width, height)
         .min_inner_size(640.0, 480.0)
+        .menu(window_menu)
         .focused(true)
         .on_navigation(move |url| {
             // WebKitGTK invokes on_navigation for subframes (e.g. YouTube/Figma embeds),
