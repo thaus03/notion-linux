@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'" />
+  <title>Preferências — Notion Linux</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f7f7f5;
+      --border: #e3e2de;
+      --text: #2f2f2f;
+      --muted: #6f6e69;
+      --accent: #2383e2;
+      --accent-hover: #1a6ec4;
+      --danger: #c43d3d;
+      --success: #26734d;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #191919;
+        --surface: #222222;
+        --border: #333333;
+        --text: #e6e6e4;
+        --muted: #9b9a97;
+        --accent: #3b8eea;
+        --accent-hover: #539ef0;
+        --danger: #e06c6c;
+        --success: #4ca67a;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Ubuntu, sans-serif;
+      font-size: 14px;
+      line-height: 1.45;
+    }
+    main {
+      padding: 20px 24px 24px;
+      max-width: 560px;
+      margin: 0 auto;
+    }
+    h1 {
+      font-size: 18px;
+      margin: 0 0 4px;
+      font-weight: 600;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 13px;
+      margin: 0 0 18px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 12px;
+    }
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    label.title {
+      display: block;
+      font-weight: 600;
+      margin-bottom: 2px;
+    }
+    .hint {
+      color: var(--muted);
+      font-size: 12px;
+      margin: 4px 0 0;
+    }
+    input[type="checkbox"] {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .zoom-control {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    input[type="range"] {
+      flex: 1;
+      accent-color: var(--accent);
+    }
+    .zoom-badge {
+      min-width: 48px;
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+    }
+    input[type="text"], select {
+      width: 100%;
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13.5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    select { font-family: inherit; }
+    .status {
+      min-height: 20px;
+      font-size: 12.5px;
+      margin: 8px 0 12px;
+    }
+    .status.ok { color: var(--success); }
+    .status.warn { color: var(--danger); }
+    .actions {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .actions-right { display: flex; gap: 8px; }
+    button {
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--muted); }
+    button.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    button.primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Preferências</h1>
+    <p class="subtitle">As alterações são salvas localmente em preferences.json e aplicadas imediatamente.</p>
+
+    <div class="card">
+      <div class="row">
+        <div>
+          <label class="title" for="minimize">Minimizar para a bandeja ao fechar</label>
+          <p class="hint">Mantém o Notion Linux aberto na bandeja quando você clica no botão fechar.</p>
+        </div>
+        <input id="minimize" type="checkbox" />
+      </div>
+    </div>
+
+    <div class="card">
+      <label class="title" for="zoom">Zoom padrão das abas e janelas</label>
+      <div class="zoom-control">
+        <input id="zoom" type="range" min="0.5" max="2.5" step="0.1" value="1.0" />
+        <span id="zoomVal" class="zoom-badge">100%</span>
+      </div>
+      <p class="hint">Aplicado às abas existentes e a novas abas ou janelas (50% a 250%).</p>
+    </div>
+
+    <div class="card">
+      <label class="title" for="shortcut">Atalho global (mostrar / ocultar)</label>
+      <input id="shortcut" type="text" placeholder="Ctrl+Alt+N (vazio para desativar)" />
+      <p class="hint">Exemplos: Ctrl+Alt+N, Super+Shift+N. Deixe vazio para desativar.</p>
+    </div>
+
+    <div class="card">
+      <label class="title" for="unload">Descarregar abas inativas para economizar RAM</label>
+      <select id="unload">
+        <option value="0">Desativado (manter todas as abas carregadas)</option>
+        <option value="15">Após 15 segundos inativa</option>
+        <option value="30">Após 30 segundos inativa (padrão)</option>
+        <option value="60">Após 1 minuto inativa</option>
+        <option value="120">Após 2 minutos inativa</option>
+        <option value="300">Após 5 minutos inativa</option>
+      </select>
+      <p class="hint">Libera o processo de renderização da aba inativa e recarrega URL/zoom ao voltar, sem perder login.</p>
+    </div>
+
+    <div id="status" class="status"></div>
+
+    <div class="actions">
+      <button id="resetBtn" type="button">Restaurar padrões</button>
+      <div class="actions-right">
+        <button id="closeBtn" type="button">Fechar</button>
+        <button id="saveBtn" class="primary" type="button">Salvar</button>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    const minimizeEl = document.getElementById('minimize');
+    const zoomEl = document.getElementById('zoom');
+    const zoomValEl = document.getElementById('zoomVal');
+    const shortcutEl = document.getElementById('shortcut');
+    const unloadEl = document.getElementById('unload');
+    const statusEl = document.getElementById('status');
+
+    function setStatus(text, kind) {
+      statusEl.textContent = text || '';
+      statusEl.className = 'status' + (kind ? ` ${kind}` : '');
+    }
+
+    function updateZoomLabel() {
+      zoomValEl.textContent = `${Math.round(Number(zoomEl.value) * 100)}%`;
+    }
+
+    function populate(prefs) {
+      minimizeEl.checked = Boolean(prefs.minimize_to_tray);
+      zoomEl.value = String(prefs.default_zoom ?? 1.0);
+      updateZoomLabel();
+      shortcutEl.value = prefs.global_shortcut || '';
+      const unloadVal = String(prefs.inactive_tab_unload_secs ?? 30);
+      if ([...unloadEl.options].some((o) => o.value === unloadVal)) {
+        unloadEl.value = unloadVal;
+      } else {
+        const opt = document.createElement('option');
+        opt.value = unloadVal;
+        opt.textContent = `Após ${unloadVal} segundos inativa`;
+        unloadEl.appendChild(opt);
+        unloadEl.value = unloadVal;
+      }
+    }
+
+    zoomEl.addEventListener('input', updateZoomLabel);
+
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      populate({
+        minimize_to_tray: true,
+        default_zoom: 1.0,
+        global_shortcut: 'Ctrl+Alt+N',
+        inactive_tab_unload_secs: 30,
+      });
+      setStatus('Padrões restaurados. Clique em Salvar para aplicar.', '');
+    });
+
+    document.getElementById('closeBtn').addEventListener('click', () => {
+      window.notionPrefs.closePreferences();
+    });
+
+    document.getElementById('saveBtn').addEventListener('click', async () => {
+      try {
+        const res = await window.notionPrefs.savePreferences({
+          minimize_to_tray: minimizeEl.checked,
+          default_zoom: Number(zoomEl.value),
+          global_shortcut: shortcutEl.value.trim(),
+          inactive_tab_unload_secs: Number(unloadEl.value),
+        });
+        populate(res.prefs);
+        if (res.shortcut_warning) {
+          setStatus(`Salvo com aviso: ${res.shortcut_warning}`, 'warn');
+        } else {
+          setStatus('Preferências salvas e aplicadas.', 'ok');
+        }
+      } catch (err) {
+        setStatus(`Erro ao salvar: ${err.message || err}`, 'warn');
+      }
+    });
+
+    window.notionPrefs
+      .getPreferencesView()
+      .then((view) => {
+        populate(view.prefs);
+        if (view.shortcut_warning) {
+          setStatus(view.shortcut_warning, 'warn');
+        }
+      })
+      .catch((err) => setStatus(`Erro ao carregar: ${err.message || err}`, 'warn'));
+  </script>
+</body>
+</html>
