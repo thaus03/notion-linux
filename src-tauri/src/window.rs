@@ -3,17 +3,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use tauri::{
-    webview::NewWindowResponse, AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    webview::{NewWindowFeatures, NewWindowResponse},
+    AppHandle, Manager, Webview, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
+use crate::prefs::{PrefsState, DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM};
 use crate::routing::{is_popup_in_app, is_web_navigation_url};
+use crate::tabs::active_main_tab_webview;
 
 static WINDOW_COUNTER: AtomicUsize = AtomicUsize::new(1);
 
-const MIN_ZOOM: f64 = 0.5;
-const MAX_ZOOM: f64 = 2.5;
 const ZOOM_STEP: f64 = 0.1;
 
 #[derive(Default)]
@@ -22,19 +23,24 @@ pub struct ZoomState {
 }
 
 impl ZoomState {
-    pub fn adjust(&self, label: &str, delta: f64) -> f64 {
+    pub fn set(&self, label: &str, level: f64) -> f64 {
+        let clamped = ((level * 10.0).round() / 10.0).clamp(MIN_ZOOM, MAX_ZOOM);
         let mut map = self.levels.lock().expect("zoom mutex poisoned");
-        let current = *map.get(label).unwrap_or(&1.0);
+        map.insert(label.to_string(), clamped);
+        clamped
+    }
+
+    pub fn adjust(&self, label: &str, delta: f64, fallback_default: f64) -> f64 {
+        let mut map = self.levels.lock().expect("zoom mutex poisoned");
+        let current = *map.get(label).unwrap_or(&fallback_default);
         let next = ((current + delta) * 10.0).round() / 10.0;
         let clamped = next.clamp(MIN_ZOOM, MAX_ZOOM);
         map.insert(label.to_string(), clamped);
         clamped
     }
 
-    pub fn reset(&self, label: &str) -> f64 {
-        let mut map = self.levels.lock().expect("zoom mutex poisoned");
-        map.insert(label.to_string(), 1.0);
-        1.0
+    pub fn reset_to(&self, label: &str, default_zoom: f64) -> f64 {
+        self.set(label, default_zoom)
     }
 
     pub fn remove(&self, label: &str) {
@@ -47,6 +53,62 @@ impl ZoomState {
 pub fn next_window_label(prefix: &str) -> String {
     let id = WINDOW_COUNTER.fetch_add(1, Ordering::SeqCst);
     format!("{prefix}-{id}")
+}
+
+pub fn handle_new_window(
+    app: &AppHandle,
+    url: Url,
+    features: NewWindowFeatures,
+) -> NewWindowResponse<tauri::Wry> {
+    if !is_popup_in_app(&url) {
+        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+        return NewWindowResponse::Deny;
+    }
+
+    let popup_label = next_window_label("popup");
+    let app_for_popup_nav = app.clone();
+    let app_for_popup_new = app.clone();
+    let mut popup_builder = WebviewWindowBuilder::new(app, &popup_label, WebviewUrl::External(url))
+        .title("Notion — Autenticação")
+        .inner_size(520.0, 680.0)
+        .focused(true)
+        .window_features(features);
+    if let Ok(popup_menu) = crate::build_app_menu(app) {
+        popup_builder = popup_builder.menu(popup_menu);
+    }
+
+    match popup_builder
+        .on_navigation(move |nav_url| {
+            // Allow OAuth/SAML provider redirects inside the popup so callbacks
+            // return to Notion; non-web schemes and external target=_blank links
+            // open in the system browser.
+            if is_web_navigation_url(nav_url) {
+                true
+            } else {
+                let _ = app_for_popup_nav
+                    .opener()
+                    .open_url(nav_url.as_str(), None::<&str>);
+                false
+            }
+        })
+        .on_new_window(move |new_url, _new_features| {
+            if is_popup_in_app(&new_url) {
+                NewWindowResponse::Allow
+            } else {
+                let _ = app_for_popup_new
+                    .opener()
+                    .open_url(new_url.as_str(), None::<&str>);
+                NewWindowResponse::Deny
+            }
+        })
+        .build()
+    {
+        Ok(popup) => {
+            let _ = popup.set_focus();
+            NewWindowResponse::Create { window: popup }
+        }
+        Err(_) => NewWindowResponse::Deny,
+    }
 }
 
 pub fn spawn_notion_window(
@@ -80,96 +142,83 @@ pub fn spawn_notion_window(
                 false
             }
         })
-        .on_new_window(move |url, features| {
-            if !is_popup_in_app(&url) {
-                let _ = app_for_popup.opener().open_url(url.as_str(), None::<&str>);
-                return NewWindowResponse::Deny;
-            }
-
-            let popup_label = next_window_label("popup");
-            let app_for_popup_nav = app_for_popup.clone();
-            let app_for_popup_new = app_for_popup.clone();
-            let mut popup_builder =
-                WebviewWindowBuilder::new(&app_for_popup, &popup_label, WebviewUrl::External(url))
-                    .title("Notion — Autenticação")
-                    .inner_size(520.0, 680.0)
-                    .focused(true)
-                    .window_features(features);
-            if let Ok(popup_menu) = crate::build_app_menu(&app_for_popup) {
-                popup_builder = popup_builder.menu(popup_menu);
-            }
-            match popup_builder
-                .on_navigation(move |nav_url| {
-                    // Allow OAuth/SAML provider redirects inside the popup so callbacks
-                    // return to Notion; non-web schemes and external target=_blank links
-                    // open in the system browser.
-                    if is_web_navigation_url(nav_url) {
-                        true
-                    } else {
-                        let _ = app_for_popup_nav
-                            .opener()
-                            .open_url(nav_url.as_str(), None::<&str>);
-                        false
-                    }
-                })
-                .on_new_window(move |new_url, _new_features| {
-                    if is_popup_in_app(&new_url) {
-                        NewWindowResponse::Allow
-                    } else {
-                        let _ = app_for_popup_new
-                            .opener()
-                            .open_url(new_url.as_str(), None::<&str>);
-                        NewWindowResponse::Deny
-                    }
-                })
-                .build()
-            {
-                Ok(popup) => {
-                    let _ = popup.set_focus();
-                    NewWindowResponse::Create { window: popup }
-                }
-                Err(_) => NewWindowResponse::Deny,
-            }
-        })
+        .on_new_window(move |url, features| handle_new_window(&app_for_popup, url, features))
         .build()?;
+
+    let default_zoom = app
+        .try_state::<PrefsState>()
+        .map(|p| p.default_zoom())
+        .unwrap_or(DEFAULT_ZOOM);
+    app.state::<ZoomState>().set(label, default_zoom);
+    let _ = win.set_zoom(default_zoom);
 
     let _ = win.set_focus();
     Ok(win)
 }
 
-pub fn focused_window(app: &AppHandle) -> Option<WebviewWindow> {
+pub fn open_preferences_window(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(win) = app.get_webview_window("preferences") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+
+    let win = WebviewWindowBuilder::new(
+        app,
+        "preferences",
+        WebviewUrl::App("preferences.html".into()),
+    )
+    .title("Preferências — Notion Linux")
+    .inner_size(480.0, 420.0)
+    .resizable(false)
+    .focused(true)
+    .build()?;
+    let _ = win.set_focus();
+    Ok(())
+}
+
+pub fn focused_secondary_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.webview_windows()
         .into_values()
-        .find(|w| w.is_focused().unwrap_or(false))
-        .or_else(|| app.get_webview_window("main"))
+        .find(|w| w.label() != "main" && w.is_focused().unwrap_or(false))
+}
+
+pub fn active_webview(app: &AppHandle) -> Option<Webview> {
+    if let Some(sec) = focused_secondary_window(app) {
+        if sec.label() != "preferences" {
+            return app.get_webview(sec.label());
+        }
+    }
+    active_main_tab_webview(app)
 }
 
 pub fn zoom_in(app: &AppHandle) {
-    if let Some(win) = focused_window(app) {
-        let level = app.state::<ZoomState>().adjust(win.label(), ZOOM_STEP);
-        let _ = win.set_zoom(level);
+    if let Some(wv) = active_webview(app) {
+        let default_zoom = app.state::<PrefsState>().default_zoom();
+        let level = app
+            .state::<ZoomState>()
+            .adjust(wv.label(), ZOOM_STEP, default_zoom);
+        let _ = wv.set_zoom(level);
     }
 }
 
 pub fn zoom_out(app: &AppHandle) {
-    if let Some(win) = focused_window(app) {
-        let level = app.state::<ZoomState>().adjust(win.label(), -ZOOM_STEP);
-        let _ = win.set_zoom(level);
+    if let Some(wv) = active_webview(app) {
+        let default_zoom = app.state::<PrefsState>().default_zoom();
+        let level = app
+            .state::<ZoomState>()
+            .adjust(wv.label(), -ZOOM_STEP, default_zoom);
+        let _ = wv.set_zoom(level);
     }
 }
 
 pub fn zoom_reset(app: &AppHandle) {
-    if let Some(win) = focused_window(app) {
-        let level = app.state::<ZoomState>().reset(win.label());
-        let _ = win.set_zoom(level);
+    if let Some(wv) = active_webview(app) {
+        let default_zoom = app.state::<PrefsState>().default_zoom();
+        let level = app.state::<ZoomState>().reset_to(wv.label(), default_zoom);
+        let _ = wv.set_zoom(level);
     }
-}
-
-pub fn navigate_to(win: &WebviewWindow, url: Url) {
-    let _ = win.navigate(url);
-    let _ = win.show();
-    let _ = win.unminimize();
-    let _ = win.set_focus();
 }
 
 #[cfg(test)]
@@ -179,16 +228,16 @@ mod tests {
     #[test]
     fn zoom_state_clamps_and_resets() {
         let state = ZoomState::default();
-        assert_eq!(state.adjust("main", ZOOM_STEP), 1.1);
-        assert_eq!(state.adjust("main", -ZOOM_STEP), 1.0);
+        assert_eq!(state.adjust("tab-1", ZOOM_STEP, 1.0), 1.1);
+        assert_eq!(state.adjust("tab-1", -ZOOM_STEP, 1.0), 1.0);
         for _ in 0..30 {
-            state.adjust("main", ZOOM_STEP);
+            state.adjust("tab-1", ZOOM_STEP, 1.0);
         }
-        assert_eq!(state.adjust("main", ZOOM_STEP), MAX_ZOOM);
-        assert_eq!(state.reset("main"), 1.0);
+        assert_eq!(state.adjust("tab-1", ZOOM_STEP, 1.0), MAX_ZOOM);
+        assert_eq!(state.reset_to("tab-1", 1.2), 1.2);
         for _ in 0..30 {
-            state.adjust("main", -ZOOM_STEP);
+            state.adjust("tab-1", -ZOOM_STEP, 1.2);
         }
-        assert_eq!(state.adjust("main", -ZOOM_STEP), MIN_ZOOM);
+        assert_eq!(state.adjust("tab-1", -ZOOM_STEP, 1.2), MIN_ZOOM);
     }
 }
