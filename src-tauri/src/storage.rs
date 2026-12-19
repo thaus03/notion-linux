@@ -272,12 +272,17 @@ pub const NOTION_DEBUG_CONSOLE_INIT_SCRIPT: &str = r#"
 })();
 "#;
 
+fn is_opt_in_env(val: Option<&str>) -> bool {
+    val.map(str::trim)
+        .is_some_and(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"))
+}
+
 pub fn should_disable_opfs_page_cache(allow_env: Option<&str>) -> bool {
-    !crate::webkit_opt::is_truthy_env(allow_env)
+    !is_opt_in_env(allow_env)
 }
 
 pub fn should_disable_service_worker(allow_env: Option<&str>) -> bool {
-    !crate::webkit_opt::is_truthy_env(allow_env)
+    !is_opt_in_env(allow_env)
 }
 
 pub fn notion_init_script() -> Option<&'static str> {
@@ -300,7 +305,7 @@ pub fn notion_sw_disable_script() -> Option<&'static str> {
 
 pub fn notion_disable_idb_script() -> Option<&'static str> {
     let env_val = std::env::var("NOTION_LINUX_DISABLE_IDB").ok();
-    if crate::webkit_opt::is_truthy_env(env_val.as_deref()) {
+    if is_opt_in_env(env_val.as_deref()) {
         Some(NOTION_DISABLE_IDB_INIT_SCRIPT)
     } else {
         None
@@ -528,10 +533,12 @@ mod tests {
     fn opfs_page_cache_disabled_by_default_and_overridable() {
         assert!(should_disable_opfs_page_cache(None));
         assert!(should_disable_opfs_page_cache(Some("0")));
+        assert!(should_disable_opfs_page_cache(Some("off")));
         assert!(!should_disable_opfs_page_cache(Some("1")));
         assert!(!should_disable_opfs_page_cache(Some("true")));
         assert!(should_disable_service_worker(None));
         assert!(should_disable_service_worker(Some("false")));
+        assert!(should_disable_service_worker(Some("off")));
         assert!(!should_disable_service_worker(Some("1")));
         assert!(NOTION_COMPAT_INIT_SCRIPT.contains("OPFS:PageCache:"));
         assert!(NOTION_COMPAT_INIT_SCRIPT.contains("boot:gate:sqlite_preload"));
