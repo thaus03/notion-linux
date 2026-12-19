@@ -324,9 +324,10 @@ function openPreferencesWindow() {
 
   prefsWindow = new BrowserWindow({
     width: 560,
-    height: 600,
+    height: 670,
     minWidth: 480,
-    minHeight: 540,
+    minHeight: 620,
+    useContentSize: true,
     resizable: true,
     title: 'Preferências — Notion Linux',
     icon: ICON_PATH,
