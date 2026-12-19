@@ -52,7 +52,7 @@ pub(crate) fn toggle_or_focus_main_window(app: &AppHandle) {
     if let Some(win) = app.get_window("main") {
         let visible = win.is_visible().unwrap_or(false);
         let focused = win.is_focused().unwrap_or(false);
-        if visible && focused && app.state::<PrefsState>().effective_minimize_to_tray() {
+        if visible && focused {
             let _ = win.hide();
         } else {
             show_main_window(app);
