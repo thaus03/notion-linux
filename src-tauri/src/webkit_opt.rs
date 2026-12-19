@@ -1,6 +1,6 @@
-pub const DEFAULT_MEMORY_LIMIT_MB: u32 = 512;
-pub const MIN_MEMORY_LIMIT_MB: u32 = 256;
-pub const MAX_MEMORY_LIMIT_MB: u32 = 4096;
+pub const DEFAULT_MEMORY_LIMIT_MB: u32 = 256;
+pub const MIN_MEMORY_LIMIT_MB: u32 = 128;
+pub const MAX_MEMORY_LIMIT_MB: u32 = 2048;
 
 /// Applies process-wide allocator tuning before GTK/WebKit initializes threads.
 pub fn apply_process_memory_env() {
@@ -29,13 +29,16 @@ pub fn apply_global_webkit_optimizations() {
         CacheModel, MemoryPressureSettings, WebContext, WebContextExt, WebsiteDataManager,
     };
 
+    // WebsiteDataManager::set_memory_pressure_settings governs WebKitNetworkProcess.
+    // (WebKitWebProcess thresholds require WebContext's construct-only property,
+    // which wry creates internally and does not expose to Tauri apps.)
     let limit_env = std::env::var("NOTION_LINUX_WEBKIT_MEMORY_LIMIT_MB").ok();
     if let Some(limit_mb) = resolve_memory_limit_mb(limit_env.as_deref()) {
         let mut settings = MemoryPressureSettings::new();
         settings.set_memory_limit(limit_mb);
         settings.set_conservative_threshold(0.60);
         settings.set_strict_threshold(0.80);
-        // Never kill the WebProcess on pressure; only trigger GC and cache pruning.
+        // Never kill the NetworkProcess on pressure; only trigger cache/memory pruning.
         settings.set_kill_threshold(0.0);
         settings.set_poll_interval(10.0);
         WebsiteDataManager::set_memory_pressure_settings(&mut settings);
