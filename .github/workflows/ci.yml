@@ -59,10 +59,23 @@ jobs:
       - name: Build .deb and .rpm bundles
         run: /tmp/cargo-tauri build --bundles deb,rpm
 
+      - name: Normalize package filenames
+        run: |
+          set -euo pipefail
+          for f in src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/rpm/*.rpm; do
+            dir=$(dirname "$f")
+            base=$(basename "$f")
+            new_base="${base/Notion Linux/notion-linux}"
+            if [ "$base" != "$new_base" ]; then
+              mv "$f" "$dir/$new_base"
+            fi
+          done
+          ls -lh src-tauri/target/release/bundle/deb/*.deb src-tauri/target/release/bundle/rpm/*.rpm
+
       - name: Upload Linux packages
         uses: actions/upload-artifact@v4
         with:
           name: notion-linux-packages
           path: |
-            src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/rpm/*.rpm
+            src-tauri/target/release/bundle/deb/notion-linux_*.deb
+            src-tauri/target/release/bundle/rpm/notion-linux-*.rpm

@@ -170,8 +170,9 @@ pub fn open_preferences_window(app: &AppHandle) -> tauri::Result<()> {
         WebviewUrl::App("preferences.html".into()),
     )
     .title("Preferências — Notion Linux")
-    .inner_size(480.0, 420.0)
-    .resizable(false)
+    .inner_size(500.0, 520.0)
+    .min_inner_size(460.0, 480.0)
+    .resizable(true)
     .focused(true)
     .build()?;
     let _ = win.set_focus();

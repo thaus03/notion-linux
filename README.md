@@ -28,7 +28,7 @@ Cliente desktop não oficial e leve para o Notion no Linux, construído com **Ta
   - `Alt+Home` — Ir para a página inicial
   - `Ctrl+=` / `Ctrl+-` / `Ctrl+0` — Zoom (+ / - / padrão)
   - `F11` — Tela cheia
-- **Compatibilidade Wayland + NVIDIA:** detecta automaticamente Wayland com driver NVIDIA e define `WEBKIT_DISABLE_DMABUF_RENDERER=1` para evitar tela branca no WebKitGTK.
+- **Compatibilidade de GPU (Wayland + NVIDIA, VPS/VM sem GPU e xrdp):** detecta automaticamente Wayland com NVIDIA, ausência de nó de renderização DRM (`/dev/dri/renderD*`) ou sessão `xrdp`, definindo `WEBKIT_DISABLE_DMABUF_RENDERER=1` para evitar tela branca e reduzir CPU/RAM em renderização por software.
   - Forçar modo de compatibilidade: `notion-linux --gpu-compat` (ou `NOTION_LINUX_DISABLE_DMABUF=1`)
   - Desativar detecção automática: `NOTION_LINUX_KEEP_DMABUF=1`
 
@@ -82,7 +82,8 @@ Os pacotes são gerados em `src-tauri/target/release/bundle/deb/` e `src-tauri/t
 ## Limitações conhecidas
 
 - **Recursos proprietários do app oficial Windows/macOS:** o cache offline proprietário em SQLite e a captura de áudio do *AI Meeting Notes* não existem em clientes web externos.
-- **Uso de memória:** o pacote instalado é ~3 MiB (vs. >100 MiB no Electron), mas o consumo de RAM em execução depende principalmente da engine WebKitGTK carregando a SPA do Notion Web.
+- **Uso de memória por aba:** o pacote instalado é ~3 MiB (vs. >100 MiB no Electron), mas cada aba/janela aberta executa um processo `WebKitWebProcess` dedicado com a SPA completa do Notion Web (~500 MiB–1 GB por aba, semelhante a abas no navegador). Abas inativas permanecem carregadas até serem fechadas.
+- **Ambientes sem GPU (VPS / VM / xrdp):** o app desativa automaticamente o renderizador DMABUF do WebKitGTK quando não há `/dev/dri/renderD*` ou sob `xrdp`, evitando renderização OpenGL por software (`llvmpipe`) que eleva o uso de CPU em repouso.
 
 ## Licença
 

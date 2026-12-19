@@ -18,19 +18,37 @@
       --ok: #4ec994;
     }
     * { box-sizing: border-box; }
-    body {
+    html, body {
+      height: 100%;
       margin: 0;
-      padding: 20px;
+      overflow: hidden;
+    }
+    body {
+      padding: 18px 20px 16px;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       font-size: 14px;
       background: var(--bg);
       color: var(--text);
       user-select: none;
+      display: flex;
+      flex-direction: column;
     }
     h1 {
-      margin: 0 0 16px;
+      margin: 0 0 14px;
       font-size: 18px;
       font-weight: 600;
+      flex-shrink: 0;
+    }
+    #prefs-form {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+    }
+    .content {
+      flex: 1;
+      overflow-y: auto;
+      min-height: 0;
     }
     .card {
       background: var(--surface);
@@ -39,7 +57,7 @@
       padding: 16px;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      gap: 14px;
     }
     .field {
       display: flex;
@@ -90,11 +108,17 @@
       font-variant-numeric: tabular-nums;
       font-weight: 600;
     }
+    .footer {
+      flex-shrink: 0;
+      padding-top: 12px;
+      margin-top: 12px;
+      border-top: 1px solid var(--border);
+    }
     .actions {
       display: flex;
       justify-content: flex-end;
       gap: 8px;
-      margin-top: 16px;
+      margin-top: 8px;
     }
     button {
       border: 1px solid var(--border);
@@ -115,7 +139,6 @@
     button.primary:hover { background: var(--accent-hover); }
     .status {
       min-height: 18px;
-      margin-top: 10px;
       font-size: 12px;
       color: var(--muted);
     }
@@ -126,37 +149,40 @@
 <body>
   <h1>Preferências</h1>
   <form id="prefs-form">
-    <div class="card">
-      <div class="field">
-        <div class="row">
-          <label for="minimize-to-tray">Minimizar para a bandeja ao fechar</label>
-          <input id="minimize-to-tray" type="checkbox">
+    <div class="content">
+      <div class="card">
+        <div class="field">
+          <div class="row">
+            <label for="minimize-to-tray">Minimizar para a bandeja ao fechar</label>
+            <input id="minimize-to-tray" type="checkbox">
+          </div>
+          <div class="hint">Quando ativo, fechar a janela principal oculta o app na bandeja do sistema.</div>
         </div>
-        <div class="hint">Quando ativo, fechar a janela principal oculta o app na bandeja do sistema.</div>
-      </div>
 
-      <div class="field">
-        <label for="default-zoom">Zoom padrão das abas e janelas</label>
-        <div class="row">
-          <input id="default-zoom" type="range" min="0.5" max="2.5" step="0.1" value="1.0">
-          <span id="zoom-label" class="zoom-value">100%</span>
-          <button type="button" id="zoom-reset-btn">100%</button>
+        <div class="field">
+          <label for="default-zoom">Zoom padrão das abas e janelas</label>
+          <div class="row">
+            <input id="default-zoom" type="range" min="0.5" max="2.5" step="0.1" value="1.0">
+            <span id="zoom-label" class="zoom-value">100%</span>
+            <button type="button" id="zoom-reset-btn">100%</button>
+          </div>
+          <div class="hint">Aplicado automaticamente em novas abas, novas janelas e ao redefinir o zoom (Ctrl+0).</div>
         </div>
-        <div class="hint">Aplicado automaticamente em novas abas, novas janelas e ao redefinir o zoom (Ctrl+0).</div>
-      </div>
 
-      <div class="field">
-        <label for="global-shortcut">Atalho global (mostrar / ocultar)</label>
-        <input id="global-shortcut" type="text" placeholder="Ctrl+Alt+N (vazio para desativar)">
-        <div class="hint">Exemplos: Ctrl+Alt+N, Super+Shift+N. No Wayland, o compositor pode restringir atalhos globais.</div>
+        <div class="field">
+          <label for="global-shortcut">Atalho global (mostrar / ocultar)</label>
+          <input id="global-shortcut" type="text" placeholder="Ctrl+Alt+N (vazio para desativar)">
+          <div class="hint">Exemplos: Ctrl+Alt+N, Super+Shift+N. No Wayland, o compositor pode restringir atalhos globais.</div>
+        </div>
       </div>
     </div>
 
-    <div id="status" class="status"></div>
-
-    <div class="actions">
-      <button type="button" id="defaults-btn">Restaurar padrões</button>
-      <button type="submit" class="primary">Salvar</button>
+    <div class="footer">
+      <div id="status" class="status"></div>
+      <div class="actions">
+        <button type="button" id="defaults-btn">Restaurar padrões</button>
+        <button type="submit" class="primary">Salvar</button>
+      </div>
     </div>
   </form>
 
