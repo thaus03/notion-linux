@@ -20,6 +20,14 @@ const IN_APP_SUPPORT_DOMAINS = [
   'googleapis.com',
 ];
 
+const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+const AUTO_ALLOWED_PERMISSIONS = new Set([
+  'clipboard-read',
+  'clipboard-sanitized-write',
+  'fullscreen',
+]);
+const PROMPTABLE_PERMISSIONS = new Set(['notifications', 'media']);
+
 function hostMatches(host, domains) {
   if (typeof host !== 'string' || !host) return false;
   const lower = host.toLowerCase();
@@ -39,6 +47,22 @@ function parseUrlSafe(raw) {
   }
 }
 
+function isNotionUrl(raw) {
+  const url = parseUrlSafe(raw);
+  if (!url) return false;
+  return (url.protocol === 'http:' || url.protocol === 'https:') && isNotionHost(url.hostname);
+}
+
+function isAuthPopupUrl(raw) {
+  const url = parseUrlSafe(raw);
+  if (!url) return false;
+  if (url.protocol === 'about:') return true;
+  if (url.protocol === 'https:') {
+    return hostMatches(url.hostname, IN_APP_SUPPORT_DOMAINS);
+  }
+  return false;
+}
+
 function isInAppUrl(raw) {
   const url = parseUrlSafe(raw);
   if (!url) return false;
@@ -52,13 +76,21 @@ function isInAppUrl(raw) {
 }
 
 function isPopupInApp(raw) {
+  return isNotionUrl(raw) || isAuthPopupUrl(raw);
+}
+
+function isAllowedExternalUrl(raw) {
   const url = parseUrlSafe(raw);
   if (!url) return false;
-  if (url.protocol === 'about:') return true;
-  if (url.protocol === 'https:') {
-    return isNotionHost(url.hostname) || hostMatches(url.hostname, IN_APP_SUPPORT_DOMAINS);
-  }
-  return false;
+  return ALLOWED_EXTERNAL_PROTOCOLS.has(url.protocol);
+}
+
+function isPermissionAutoAllowed(originUrl, permission) {
+  return isNotionUrl(originUrl) && AUTO_ALLOWED_PERMISSIONS.has(permission);
+}
+
+function isPermissionPromptable(originUrl, permission) {
+  return isNotionUrl(originUrl) && PROMPTABLE_PERMISSIONS.has(permission);
 }
 
 function notionDeepLinkToHttps(raw) {
@@ -75,8 +107,6 @@ function notionDeepLinkToHttps(raw) {
     target = new URL(NOTION_BASE_URL);
     target.pathname = parsed.pathname || '/';
   } else {
-    // Links like notion://My-Page-abcdef123456 treat the first segment as host.
-    // Preserve original casing from the raw string since URL lowercases hostname.
     const afterScheme = trimmed.slice('notion://'.length);
     const rawHost = afterScheme.split(/[/?#]/, 1)[0] || host;
     const pathSuffix = (parsed.pathname || '').replace(/^\/+/, '');
@@ -109,8 +139,13 @@ module.exports = {
   NOTION_DOMAINS,
   IN_APP_SUPPORT_DOMAINS,
   isNotionHost,
+  isNotionUrl,
+  isAuthPopupUrl,
   isInAppUrl,
   isPopupInApp,
+  isAllowedExternalUrl,
+  isPermissionAutoAllowed,
+  isPermissionPromptable,
   notionDeepLinkToHttps,
   extractDeepLinkFromArgv,
 };

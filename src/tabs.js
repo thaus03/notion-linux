@@ -3,10 +3,40 @@
 const path = require('node:path');
 const { WebContentsView, shell } = require('electron');
 const { TabModel } = require('./tab-model');
-const { DEFAULT_NOTION_URL, isInAppUrl } = require('./routing');
+const { DEFAULT_NOTION_URL, isInAppUrl, isAllowedExternalUrl } = require('./routing');
 const { clampZoom } = require('./prefs');
 
 const TAB_BAR_HEIGHT = 36;
+const ERROR_PAGE_PATH = path.join(__dirname, 'error.html');
+
+function loadErrorPage(wc, { kind, url, detail }) {
+  if (!wc || wc.isDestroyed()) return;
+  wc.loadFile(ERROR_PAGE_PATH, {
+    query: {
+      kind: kind || 'offline',
+      url: url || DEFAULT_NOTION_URL,
+      detail: detail || '',
+    },
+  }).catch(() => {});
+}
+
+function extractErrorRetryUrl(currentUrl, fallbackUrl) {
+  try {
+    const parsed = new URL(currentUrl);
+    if (parsed.protocol === 'file:') {
+      const target = parsed.searchParams.get('url');
+      if (target && isInAppUrl(target)) {
+        const candidate = new URL(target);
+        if (candidate.protocol === 'http:' || candidate.protocol === 'https:') {
+          return candidate.toString();
+        }
+      }
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return fallbackUrl || DEFAULT_NOTION_URL;
+}
 
 class TabManager {
   constructor(mainWindow, options) {
@@ -106,21 +136,47 @@ class TabManager {
     });
 
     wc.on('did-navigate', (_event, url) => {
-      this.model.updateUrl(tab.id, url);
+      if (url && !url.startsWith('file:')) {
+        this.model.updateUrl(tab.id, url);
+      }
     });
 
     wc.on('did-navigate-in-page', (_event, url) => {
-      this.model.updateUrl(tab.id, url);
+      if (url && !url.startsWith('file:')) {
+        this.model.updateUrl(tab.id, url);
+      }
     });
 
     wc.on('did-finish-load', () => {
       wc.setZoomFactor(tab.zoom);
     });
 
+    wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame || errorCode === -3) return;
+      if (validatedURL && validatedURL.startsWith('file:')) return;
+      loadErrorPage(wc, {
+        kind: 'offline',
+        url: validatedURL || tab.url || DEFAULT_NOTION_URL,
+        detail: `${errorDescription} (${errorCode})`,
+      });
+    });
+
+    wc.on('render-process-gone', (_event, details) => {
+      if (details && details.reason === 'clean-exit') return;
+      loadErrorPage(wc, {
+        kind: 'crash',
+        url: tab.url || DEFAULT_NOTION_URL,
+        detail: details ? details.reason : 'crashed',
+      });
+    });
+
     wc.on('will-navigate', (event, url) => {
+      if (url && url.startsWith('file:')) return;
       if (!isInAppUrl(url)) {
         event.preventDefault();
-        shell.openExternal(url).catch(() => {});
+        if (isAllowedExternalUrl(url)) {
+          shell.openExternal(url).catch(() => {});
+        }
       }
     });
 
@@ -215,6 +271,17 @@ class TabManager {
     }
   }
 
+  isTabBusy(tab) {
+    const view = this.views.get(tab.id);
+    if (!view || view.webContents.isDestroyed()) return false;
+    const wc = view.webContents;
+    if (wc.isCurrentlyAudible()) return true;
+    if (this.options.isWebContentsBusy && this.options.isWebContentsBusy(wc)) {
+      return true;
+    }
+    return false;
+  }
+
   unloadTab(tab) {
     const view = this.views.get(tab.id);
     let savedUrl = tab.url;
@@ -222,13 +289,25 @@ class TabManager {
     if (view && !view.webContents.isDestroyed()) {
       const wc = view.webContents;
       const current = wc.getURL();
-      if (current && current !== 'about:blank') {
+      if (current && current !== 'about:blank' && !current.startsWith('file:')) {
         savedUrl = current;
       }
       try {
-        const entries = wc.navigationHistory.getAllEntries();
-        const index = wc.navigationHistory.getActiveIndex();
-        if (Array.isArray(entries) && entries.length > 0) {
+        const rawEntries = wc.navigationHistory.getAllEntries();
+        const rawIndex = wc.navigationHistory.getActiveIndex();
+        const entries = [];
+        let keptUpToActive = 0;
+        for (let i = 0; i < rawEntries.length; i += 1) {
+          const entry = rawEntries[i];
+          if (entry && entry.url && !entry.url.startsWith('file:')) {
+            entries.push(entry);
+            if (i <= rawIndex) {
+              keptUpToActive += 1;
+            }
+          }
+        }
+        if (entries.length > 0) {
+          const index = Math.max(0, Math.min(keptUpToActive - 1, entries.length - 1));
           savedHistory = { entries, index };
         }
       } catch {
@@ -240,7 +319,7 @@ class TabManager {
   }
 
   unloadStaleTabs(timeoutSecs) {
-    const stale = this.model.findTabsToUnload(timeoutSecs);
+    const stale = this.model.findTabsToUnload(timeoutSecs).filter((t) => !this.isTabBusy(t));
     if (stale.length === 0) return;
     for (const tab of stale) {
       this.unloadTab(tab);
@@ -249,7 +328,7 @@ class TabManager {
   }
 
   unloadAllInactiveTabs() {
-    const inactive = this.model.findAllInactiveLoadedTabs();
+    const inactive = this.model.findAllInactiveLoadedTabs().filter((t) => !this.isTabBusy(t));
     if (inactive.length === 0) return;
     for (const tab of inactive) {
       this.unloadTab(tab);
@@ -267,7 +346,13 @@ class TabManager {
 
   reloadActive(bypassCache = false) {
     const wc = this.getActiveWebContents();
+    const active = this.model.getActiveTab();
     if (!wc) return;
+    const currentUrl = wc.getURL();
+    if (currentUrl.startsWith('file:')) {
+      wc.loadURL(extractErrorRetryUrl(currentUrl, active && active.url));
+      return;
+    }
     if (bypassCache) {
       wc.reloadIgnoringCache();
     } else {
@@ -342,4 +427,4 @@ class TabManager {
   }
 }
 
-module.exports = { TabManager, TAB_BAR_HEIGHT };
+module.exports = { TabManager, TAB_BAR_HEIGHT, loadErrorPage, extractErrorRetryUrl };
