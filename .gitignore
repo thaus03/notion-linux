@@ -1,5 +1,6 @@
-# Rust / Cargo
+# Rust / Cargo / Tauri
 /src-tauri/target/
+/src-tauri/gen/
 **/*.rs.bk
 
 # OS / Editor
