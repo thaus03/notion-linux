@@ -31,6 +31,10 @@ pub fn is_notion_host(host: &str) -> bool {
     host_matches(host, NOTION_DOMAINS)
 }
 
+pub fn is_web_navigation_url(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "about" | "blob" | "data")
+}
+
 pub fn is_in_app_url(url: &Url) -> bool {
     match url.scheme() {
         "about" | "blob" | "data" => true,

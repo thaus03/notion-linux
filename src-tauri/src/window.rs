@@ -8,7 +8,7 @@ use tauri::{
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
-use crate::routing::{is_in_app_url, is_popup_in_app};
+use crate::routing::{is_in_app_url, is_popup_in_app, is_web_navigation_url};
 
 static WINDOW_COUNTER: AtomicUsize = AtomicUsize::new(1);
 
@@ -66,7 +66,10 @@ pub fn spawn_notion_window(
         .min_inner_size(640.0, 480.0)
         .focused(true)
         .on_navigation(move |url| {
-            if is_in_app_url(url) {
+            // WebKitGTK invokes on_navigation for subframes (e.g. YouTube/Figma embeds),
+            // so allow standard web schemes inline; external target=_blank links are routed
+            // to the system browser in on_new_window.
+            if is_web_navigation_url(url) {
                 true
             } else {
                 let _ = app_for_nav.opener().open_url(url.as_str(), None::<&str>);
