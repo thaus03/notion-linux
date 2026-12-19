@@ -91,6 +91,31 @@ pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
 })();
 "#;
 
+pub const NOTION_DEBUG_CONSOLE_INIT_SCRIPT: &str = r#"
+(function () {
+  try {
+    var host = (window.location && window.location.hostname) || '';
+    var hasGetDir = !!(navigator.storage && typeof navigator.storage.getDirectory === 'function');
+    var hasSW = typeof window.SharedWorker !== 'undefined';
+    var lsCount = 0;
+    try { lsCount = window.localStorage ? window.localStorage.length : -1; } catch (_) { lsCount = -2; }
+    console.log('[notion-debug] init host=' + host + ' getDirectory=' + hasGetDir + ' SharedWorker=' + hasSW + ' lsKeys=' + lsCount);
+    window.addEventListener('error', function (e) {
+      console.error('[notion-debug] error:', e.message, e.filename, e.lineno);
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      console.error('[notion-debug] unhandledrejection:', e.reason && (e.reason.stack || e.reason.message || String(e.reason)));
+    });
+    document.addEventListener('DOMContentLoaded', function () {
+      console.log('[notion-debug] DOMContentLoaded t=' + Math.round(performance.now()) + 'ms');
+    });
+    window.addEventListener('load', function () {
+      console.log('[notion-debug] load t=' + Math.round(performance.now()) + 'ms');
+    });
+  } catch (_) {}
+})();
+"#;
+
 pub fn should_disable_opfs_page_cache(allow_env: Option<&str>) -> bool {
     !matches!(allow_env, Some("1" | "true" | "TRUE"))
 }
@@ -99,6 +124,14 @@ pub fn notion_init_script() -> Option<&'static str> {
     let allow_env = std::env::var("NOTION_LINUX_ALLOW_OPFS_CACHE").ok();
     if should_disable_opfs_page_cache(allow_env.as_deref()) {
         Some(NOTION_COMPAT_INIT_SCRIPT)
+    } else {
+        None
+    }
+}
+
+pub fn notion_debug_init_script() -> Option<&'static str> {
+    if crate::webkit_opt::debug_console_enabled() {
+        Some(NOTION_DEBUG_CONSOLE_INIT_SCRIPT)
     } else {
         None
     }

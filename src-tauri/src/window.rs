@@ -154,6 +154,9 @@ pub fn spawn_notion_window(
     if let Some(init_script) = crate::storage::notion_init_script() {
         builder = builder.initialization_script(init_script);
     }
+    if let Some(debug_script) = crate::storage::notion_debug_init_script() {
+        builder = builder.initialization_script(debug_script);
+    }
     let win = builder.build()?;
     crate::webkit_opt::apply_webview_window_optimizations(&win);
 

@@ -376,6 +376,9 @@ fn attach_tab_webview(
     if let Some(init_script) = crate::storage::notion_init_script() {
         builder = builder.initialization_script(init_script);
     }
+    if let Some(debug_script) = crate::storage::notion_debug_init_script() {
+        builder = builder.initialization_script(debug_script);
+    }
 
     // Native GTK3 tab bar sits above the WebviewContainer in default_vbox,
     // so child webviews start at (0, 0) inside the container.

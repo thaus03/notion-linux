@@ -11,11 +11,20 @@ pub fn apply_process_memory_env() {
     }
 }
 
-pub fn is_dmabuf_disabled_env(val: Option<&str>) -> bool {
+pub fn is_truthy_env(val: Option<&str>) -> bool {
     match val.map(str::trim) {
         None | Some("") => false,
         Some(v) => !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "no"),
     }
+}
+
+pub fn is_dmabuf_disabled_env(val: Option<&str>) -> bool {
+    is_truthy_env(val)
+}
+
+pub fn debug_console_enabled() -> bool {
+    let val = std::env::var("NOTION_LINUX_DEBUG_CONSOLE").ok();
+    is_truthy_env(val.as_deref())
 }
 
 pub fn resolve_memory_limit_mb(env_val: Option<&str>) -> Option<u32> {
@@ -43,8 +52,9 @@ pub fn apply_global_webkit_optimizations() {
     if let Some(limit_mb) = resolve_memory_limit_mb(limit_env.as_deref()) {
         let mut settings = MemoryPressureSettings::new();
         settings.set_memory_limit(limit_mb);
-        settings.set_conservative_threshold(0.60);
+        // Set strict threshold before conservative threshold (WebKit defaults strict to 0.5).
         settings.set_strict_threshold(0.80);
+        settings.set_conservative_threshold(0.60);
         // Never kill the NetworkProcess on pressure; only trigger cache/memory pruning.
         settings.set_kill_threshold(0.0);
         settings.set_poll_interval(10.0);
@@ -69,18 +79,42 @@ pub fn configure_webkit_webview(wk: &webkit2gtk::WebView) {
         ctx.set_cache_model(CacheModel::DocumentBrowser);
     }
 
+    let debug_console = debug_console_enabled();
+
     if let Some(settings) = WebViewExt::settings(wk) {
         settings.set_enable_page_cache(false);
         settings.set_enable_media_stream(false);
         settings.set_enable_webrtc(false);
-        #[cfg(not(debug_assertions))]
-        settings.set_enable_developer_extras(false);
+        if debug_console {
+            settings.set_enable_write_console_messages_to_stdout(true);
+            settings.set_enable_developer_extras(true);
+        } else {
+            #[cfg(not(debug_assertions))]
+            settings.set_enable_developer_extras(false);
+        }
 
         let dmabuf_env = std::env::var(crate::gpu::DMABUF_ENV_VAR).ok();
         if is_dmabuf_disabled_env(dmabuf_env.as_deref()) {
             settings.set_enable_webgl(false);
             settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
         }
+    }
+
+    if debug_console {
+        wk.connect_load_changed(|wv, event| {
+            let uri = wv
+                .uri()
+                .map(|u| u.to_string())
+                .unwrap_or_else(|| "<none>".to_string());
+            eprintln!("[notion-linux][load] {event:?} {uri}");
+        });
+        wk.connect_load_failed(|_, event, uri, err| {
+            eprintln!("[notion-linux][load-failed] {event:?} {uri}: {err}");
+            false
+        });
+        wk.connect_web_process_terminated(|_, reason| {
+            eprintln!("[notion-linux][web-process-terminated] {reason:?}");
+        });
     }
 }
 
