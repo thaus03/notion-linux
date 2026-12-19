@@ -202,6 +202,23 @@ fn sync_tab_visibility(app: &AppHandle, active_id: &str) {
     }
 }
 
+pub fn sync_active_tab_visibility(app: &AppHandle) {
+    if let Some(active_id) = app.state::<TabsState>().active_id() {
+        sync_tab_visibility(app, &active_id);
+    }
+}
+
+pub fn show_main_window(app: &AppHandle) {
+    if let Some(main) = app.get_window("main") {
+        let _ = main.show();
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+        // On GTK3, window.show() calls show_all() recursively on children,
+        // so re-hide inactive tab webviews immediately afterward.
+        sync_active_tab_visibility(app);
+    }
+}
+
 pub fn spawn_main_window(app: &AppHandle, initial_url: Url) -> tauri::Result<Window> {
     app.state::<TabsState>().clear();
     let window_menu = crate::build_app_menu(app)?;
@@ -280,12 +297,9 @@ pub fn create_tab(app: &AppHandle, url: Url) -> tauri::Result<String> {
     let snapshot = app
         .state::<TabsState>()
         .add_tab(tab_id.clone(), DEFAULT_TAB_TITLE.to_string());
-    sync_tab_visibility(app, &tab_id);
     emit_tabs_updated(app, &snapshot);
 
-    let _ = main.show();
-    let _ = main.unminimize();
-    let _ = main.set_focus();
+    show_main_window(app);
     Ok(tab_id)
 }
 

@@ -20,8 +20,8 @@ use crate::prefs::{Preferences, PrefsState};
 use crate::routing::{notion_deep_link_to_https, DEFAULT_NOTION_URL};
 use crate::shortcut::{apply_global_shortcut, parse_shortcut, ShortcutStatus};
 use crate::tabs::{
-    active_main_tab_webview, close_tab, create_tab, relayout_main_window, spawn_main_window,
-    switch_tab, switch_tab_relative, TabInfo, TabsState,
+    active_main_tab_webview, close_tab, create_tab, relayout_main_window, show_main_window,
+    spawn_main_window, switch_tab, switch_tab_relative, TabInfo, TabsState,
 };
 use crate::window::{
     active_webview, focused_secondary_window, next_window_label, open_preferences_window,
@@ -55,9 +55,7 @@ pub(crate) fn toggle_or_focus_main_window(app: &AppHandle) {
         if visible && focused && app.state::<PrefsState>().effective_minimize_to_tray() {
             let _ = win.hide();
         } else {
-            let _ = win.show();
-            let _ = win.unminimize();
-            let _ = win.set_focus();
+            show_main_window(app);
         }
     } else {
         let _ = spawn_main_window(app, default_url());
@@ -69,9 +67,7 @@ fn toggle_main_window(app: &AppHandle) {
         if win.is_visible().unwrap_or(false) {
             let _ = win.hide();
         } else {
-            let _ = win.show();
-            let _ = win.unminimize();
-            let _ = win.set_focus();
+            show_main_window(app);
         }
     } else {
         let _ = spawn_main_window(app, default_url());
@@ -79,15 +75,13 @@ fn toggle_main_window(app: &AppHandle) {
 }
 
 fn open_url_in_main(app: &AppHandle, target: Url) {
-    if let Some(win) = app.get_window("main") {
+    if app.get_window("main").is_some() {
         if let Some(wv) = active_main_tab_webview(app) {
             let _ = wv.navigate(target);
         } else {
             let _ = create_tab(app, target);
         }
-        let _ = win.show();
-        let _ = win.unminimize();
-        let _ = win.set_focus();
+        show_main_window(app);
     } else {
         let _ = spawn_main_window(app, target);
     }
@@ -310,10 +304,8 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(target) = extract_deep_link(&argv) {
                 open_url_in_main(app, target);
-            } else if let Some(win) = app.get_window("main") {
-                let _ = win.show();
-                let _ = win.unminimize();
-                let _ = win.set_focus();
+            } else if app.get_window("main").is_some() {
+                show_main_window(app);
             }
         }))
         .invoke_handler(tauri::generate_handler![
