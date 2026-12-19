@@ -4,12 +4,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Injected into Notion webviews before page scripts execute.
 ///
-/// On Linux/WebKitGTK, Notion's experimental OPFS/SQLite PageCache and
-/// `SharedWorker` coordinator can deadlock on reopen/new tabs (#9) and serve
-/// stale local page copies after reload or tab restoration (#10).
-/// Disabling `OPFS:PageCache:*` keys, `navigator.storage.getDirectory` (OPFS),
-/// and `SharedWorker` keeps Notion on its standard network-authoritative web
-/// path while preserving cookies, IndexedDB transactions, theme, and login.
+/// On Linux/WebKitGTK, Notion's experimental OPFS/SQLite PageCache,
+/// `SharedWorker` coordinator, and persisted `LRU:KeyValueStore2:lastVisitedRoute*`
+/// keys can deadlock boot/routing on reopen or new tabs (#9) and serve stale
+/// local page copies after reload or tab restoration (#10).
+/// Disabling `OPFS:PageCache:*`, `boot:gate:sqlite_preload*`,
+/// `LRU:KeyValueStore2:lastVisitedRoute*`, `navigator.storage.getDirectory`
+/// (OPFS), and `SharedWorker` keeps Notion on its standard network-authoritative
+/// web path while preserving cookies, theme, preferences, and login.
 pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
 (function () {
   try {
@@ -49,16 +51,20 @@ pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
       }
     } catch (_) {}
 
-    // 3. Block OPFS:PageCache:* and sqlite preload boot gates in localStorage.
+    // 3. Block OPFS:PageCache:*, sqlite preload boot gates, and
+    //    LRU:KeyValueStore2:lastVisitedRoute* (causes infinite boot spinner on
+    //    WebKitGTK reopen / Ctrl+T / Ctrl+N, #9) in localStorage.
     var OPFS_PREFIX = 'OPFS:PageCache:';
     var SQLITE_PREFIX = 'boot:gate:sqlite_preload';
+    var LAST_VISITED_ROUTE_PREFIX = 'LRU:KeyValueStore2:lastVisitedRoute';
     var storage = window.localStorage;
     if (!storage) return;
 
     var isBlockedKey = function (key) {
       return typeof key === 'string' && (
         key.indexOf(OPFS_PREFIX) === 0 ||
-        key.indexOf(SQLITE_PREFIX) === 0
+        key.indexOf(SQLITE_PREFIX) === 0 ||
+        key.indexOf(LAST_VISITED_ROUTE_PREFIX) === 0
       );
     };
 
@@ -372,6 +378,9 @@ mod tests {
         assert!(should_disable_opfs_page_cache(Some("0")));
         assert!(!should_disable_opfs_page_cache(Some("1")));
         assert!(!should_disable_opfs_page_cache(Some("true")));
+        assert!(NOTION_COMPAT_INIT_SCRIPT.contains("OPFS:PageCache:"));
+        assert!(NOTION_COMPAT_INIT_SCRIPT.contains("boot:gate:sqlite_preload"));
+        assert!(NOTION_COMPAT_INIT_SCRIPT.contains("LRU:KeyValueStore2:lastVisitedRoute"));
     }
 
     #[test]
