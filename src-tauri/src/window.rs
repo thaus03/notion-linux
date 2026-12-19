@@ -83,11 +83,33 @@ pub fn spawn_notion_window(
             }
 
             let popup_label = next_window_label("popup");
+            let app_for_popup_nav = app_for_popup.clone();
+            let app_for_popup_new = app_for_popup.clone();
             match WebviewWindowBuilder::new(&app_for_popup, &popup_label, WebviewUrl::External(url))
                 .title("Notion — Autenticação")
                 .inner_size(520.0, 680.0)
                 .focused(true)
                 .window_features(features)
+                .on_navigation(move |nav_url| {
+                    if is_in_app_url(nav_url) {
+                        true
+                    } else {
+                        let _ = app_for_popup_nav
+                            .opener()
+                            .open_url(nav_url.as_str(), None::<&str>);
+                        false
+                    }
+                })
+                .on_new_window(move |new_url, _new_features| {
+                    if is_popup_in_app(&new_url) {
+                        NewWindowResponse::Allow
+                    } else {
+                        let _ = app_for_popup_new
+                            .opener()
+                            .open_url(new_url.as_str(), None::<&str>);
+                        NewWindowResponse::Deny
+                    }
+                })
                 .build()
             {
                 Ok(popup) => {
