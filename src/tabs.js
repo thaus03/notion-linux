@@ -270,6 +270,10 @@ class TabManager {
     const clamped = clampZoom(nextZoom);
     for (const tab of this.model.tabs) {
       tab.zoom = clamped;
+      const view = this.views.get(tab.id);
+      if (view && !view.webContents.isDestroyed()) {
+        view.webContents.setZoomFactor(clamped);
+      }
     }
     return clamped;
   }
@@ -279,26 +283,17 @@ class TabManager {
     const active = this.model.getActiveTab();
     if (!active) return;
     const base = wc ? wc.getZoomFactor() : active.zoom;
-    const next = this.syncZoomState(base + delta);
-    if (wc) wc.setZoomFactor(next);
+    this.syncZoomState(base + delta);
   }
 
   resetZoom(targetZoom) {
     const active = this.model.getActiveTab();
     if (!active) return;
-    const next = this.syncZoomState(targetZoom);
-    const wc = this.getActiveWebContents();
-    if (wc) wc.setZoomFactor(next);
+    this.syncZoomState(targetZoom);
   }
 
   applyDefaultZoomToAll(zoom) {
-    const clamped = this.syncZoomState(zoom);
-    for (const tab of this.model.tabs) {
-      const view = this.views.get(tab.id);
-      if (view && !view.webContents.isDestroyed()) {
-        view.webContents.setZoomFactor(clamped);
-      }
-    }
+    this.syncZoomState(zoom);
   }
 
   listInfo() {

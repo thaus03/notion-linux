@@ -275,8 +275,8 @@ function configureSecondaryWindow(win) {
   const wc = win.webContents;
   const initialZoom = currentEffectiveZoom();
   wc.setZoomFactor(initialZoom);
-  wc.on('did-finish-load', () => {
-    wc.setZoomFactor(currentEffectiveZoom());
+  wc.once('did-finish-load', () => {
+    wc.setZoomFactor(initialZoom);
   });
 
   wc.on('will-navigate', (event, targetUrl) => {
