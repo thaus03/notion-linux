@@ -376,6 +376,12 @@ fn attach_tab_webview(
     if let Some(init_script) = crate::storage::notion_init_script() {
         builder = builder.initialization_script(init_script);
     }
+    if let Some(sw_script) = crate::storage::notion_sw_disable_script() {
+        builder = builder.initialization_script(sw_script);
+    }
+    if let Some(idb_script) = crate::storage::notion_disable_idb_script() {
+        builder = builder.initialization_script(idb_script);
+    }
     if let Some(strip_script) = crate::storage::notion_strip_ls_script() {
         builder = builder.initialization_script(strip_script);
     }

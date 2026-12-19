@@ -97,18 +97,82 @@ pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
 })();
 "#;
 
+pub const NOTION_SW_DISABLE_INIT_SCRIPT: &str = r#"
+(function () {
+  try {
+    var host = (window.location && window.location.hostname || '').toLowerCase();
+    var isNotion =
+      host === 'notion.so' ||
+      host === 'notion.com' ||
+      host.endsWith('.notion.so') ||
+      host.endsWith('.notion.com');
+    if (!isNotion) return;
+
+    try {
+      if (navigator.serviceWorker) {
+        var sw = navigator.serviceWorker;
+        if (typeof sw.getRegistrations === 'function') {
+          sw.getRegistrations().then(function (regs) {
+            for (var i = 0; i < regs.length; i++) {
+              try { regs[i].unregister(); } catch (_) {}
+            }
+          }).catch(function () {});
+        }
+        Object.defineProperty(navigator, 'serviceWorker', {
+          configurable: true,
+          value: undefined
+        });
+      }
+    } catch (_) {}
+
+    try {
+      if (window.caches && typeof window.caches.keys === 'function') {
+        window.caches.keys().then(function (keys) {
+          for (var i = 0; i < keys.length; i++) {
+            try { window.caches.delete(keys[i]); } catch (_) {}
+          }
+        }).catch(function () {});
+      }
+    } catch (_) {}
+  } catch (_) {}
+})();
+"#;
+
+pub const NOTION_DISABLE_IDB_INIT_SCRIPT: &str = r#"
+(function () {
+  try {
+    var host = (window.location && window.location.hostname || '').toLowerCase();
+    var isNotion =
+      host === 'notion.so' ||
+      host === 'notion.com' ||
+      host.endsWith('.notion.so') ||
+      host.endsWith('.notion.com');
+    if (!isNotion) return;
+
+    if ('indexedDB' in window) {
+      Object.defineProperty(window, 'indexedDB', {
+        configurable: true,
+        value: undefined
+      });
+    }
+  } catch (_) {}
+})();
+"#;
+
 pub const NOTION_DEBUG_CONSOLE_INIT_SCRIPT: &str = r#"
 (function () {
   try {
     var host = (window.location && window.location.hostname) || '';
     var hasGetDir = !!(navigator.storage && typeof navigator.storage.getDirectory === 'function');
-    var hasSW = typeof window.SharedWorker !== 'undefined';
+    var hasSharedWorker = typeof window.SharedWorker !== 'undefined';
+    var hasServiceWorker = !!navigator.serviceWorker;
+    var hasIDB = typeof window.indexedDB !== 'undefined';
     var lsCount = 0;
     try { lsCount = window.localStorage ? window.localStorage.length : -1; } catch (_) { lsCount = -2; }
     var stripInfo = window.__notionLinuxStripped
       ? (' stripped=' + window.__notionLinuxStripped.count + ' stripPrefixes=' + JSON.stringify(window.__notionLinuxStripped.prefixes))
       : '';
-    console.log('[notion-debug] init host=' + host + ' href=' + (window.location && window.location.href || '') + ' getDirectory=' + hasGetDir + ' SharedWorker=' + hasSW + ' lsKeys=' + lsCount + stripInfo);
+    console.log('[notion-debug] init host=' + host + ' href=' + (window.location && window.location.href || '') + ' getDirectory=' + hasGetDir + ' SharedWorker=' + hasSharedWorker + ' serviceWorker=' + hasServiceWorker + ' indexedDB=' + hasIDB + ' lsKeys=' + lsCount + stripInfo);
 
     var navLogs = 0;
     ['pushState', 'replaceState'].forEach(function (fn) {
@@ -125,6 +189,72 @@ pub const NOTION_DEBUG_CONSOLE_INIT_SCRIPT: &str = r#"
         }
       } catch (_) {}
     });
+
+    // Trace Notion sync/page fetch endpoints (pathname + status + ms only).
+    try {
+      var origFetch = window.fetch;
+      if (typeof origFetch === 'function') {
+        var tracked = [
+          '/api/v3/saveTransactions',
+          '/api/v3/submitTransaction',
+          '/api/v3/loadCachedPageChunk',
+          '/api/v3/loadPageChunk',
+          '/api/v3/syncRecordValues',
+          '/api/v3/getRecordValues'
+        ];
+        window.fetch = function (input) {
+          var urlStr = typeof input === 'string' ? input : (input && input.url ? String(input.url) : '');
+          var matchedPath = null;
+          for (var i = 0; i < tracked.length; i++) {
+            if (urlStr.indexOf(tracked[i]) !== -1) {
+              matchedPath = tracked[i];
+              break;
+            }
+          }
+          if (!matchedPath) {
+            return origFetch.apply(this, arguments);
+          }
+          var t0 = performance.now();
+          return origFetch.apply(this, arguments).then(function (resp) {
+            console.log('[notion-debug] fetch ' + matchedPath + ' status=' + resp.status + ' dt=' + Math.round(performance.now() - t0) + 'ms');
+            return resp;
+          }, function (err) {
+            console.log('[notion-debug] fetch ' + matchedPath + ' err=' + String(err) + ' dt=' + Math.round(performance.now() - t0) + 'ms');
+            throw err;
+          });
+        };
+      }
+    } catch (_) {}
+
+    // Track Worker creations and rAF rate to diagnose idle CPU (#5).
+    var workerCount = 0;
+    try {
+      var OrigWorker = window.Worker;
+      if (typeof OrigWorker === 'function') {
+        window.Worker = function (scriptUrl, opts) {
+          workerCount++;
+          var label = String(scriptUrl || '').slice(0, 120);
+          console.log('[notion-debug] new Worker #' + workerCount + ' url=' + label);
+          return new OrigWorker(scriptUrl, opts);
+        };
+        window.Worker.prototype = OrigWorker.prototype;
+      }
+    } catch (_) {}
+
+    var rafCount = 0;
+    try {
+      var origRaf = window.requestAnimationFrame;
+      if (typeof origRaf === 'function') {
+        window.requestAnimationFrame = function (cb) {
+          rafCount++;
+          return origRaf.call(window, cb);
+        };
+        window.setInterval(function () {
+          console.log('[notion-debug] activity 10s raf=' + rafCount + ' workers=' + workerCount);
+          rafCount = 0;
+        }, 10000);
+      }
+    } catch (_) {}
 
     window.addEventListener('error', function (e) {
       console.error('[notion-debug] error:', e.message, e.filename, e.lineno);
@@ -143,13 +273,35 @@ pub const NOTION_DEBUG_CONSOLE_INIT_SCRIPT: &str = r#"
 "#;
 
 pub fn should_disable_opfs_page_cache(allow_env: Option<&str>) -> bool {
-    !matches!(allow_env, Some("1" | "true" | "TRUE"))
+    !crate::webkit_opt::is_truthy_env(allow_env)
+}
+
+pub fn should_disable_service_worker(allow_env: Option<&str>) -> bool {
+    !crate::webkit_opt::is_truthy_env(allow_env)
 }
 
 pub fn notion_init_script() -> Option<&'static str> {
     let allow_env = std::env::var("NOTION_LINUX_ALLOW_OPFS_CACHE").ok();
     if should_disable_opfs_page_cache(allow_env.as_deref()) {
         Some(NOTION_COMPAT_INIT_SCRIPT)
+    } else {
+        None
+    }
+}
+
+pub fn notion_sw_disable_script() -> Option<&'static str> {
+    let allow_env = std::env::var("NOTION_LINUX_ALLOW_SERVICE_WORKER").ok();
+    if should_disable_service_worker(allow_env.as_deref()) {
+        Some(NOTION_SW_DISABLE_INIT_SCRIPT)
+    } else {
+        None
+    }
+}
+
+pub fn notion_disable_idb_script() -> Option<&'static str> {
+    let env_val = std::env::var("NOTION_LINUX_DISABLE_IDB").ok();
+    if crate::webkit_opt::is_truthy_env(env_val.as_deref()) {
+        Some(NOTION_DISABLE_IDB_INIT_SCRIPT)
     } else {
         None
     }
@@ -378,9 +530,13 @@ mod tests {
         assert!(should_disable_opfs_page_cache(Some("0")));
         assert!(!should_disable_opfs_page_cache(Some("1")));
         assert!(!should_disable_opfs_page_cache(Some("true")));
+        assert!(should_disable_service_worker(None));
+        assert!(should_disable_service_worker(Some("false")));
+        assert!(!should_disable_service_worker(Some("1")));
         assert!(NOTION_COMPAT_INIT_SCRIPT.contains("OPFS:PageCache:"));
         assert!(NOTION_COMPAT_INIT_SCRIPT.contains("boot:gate:sqlite_preload"));
         assert!(NOTION_COMPAT_INIT_SCRIPT.contains("LRU:KeyValueStore2:lastVisitedRoute"));
+        assert!(NOTION_SW_DISABLE_INIT_SCRIPT.contains("serviceWorker"));
     }
 
     #[test]

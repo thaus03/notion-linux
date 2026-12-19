@@ -2,12 +2,21 @@ pub const DEFAULT_MEMORY_LIMIT_MB: u32 = 256;
 pub const MIN_MEMORY_LIMIT_MB: u32 = 128;
 pub const MAX_MEMORY_LIMIT_MB: u32 = 2048;
 
-/// Applies process-wide allocator tuning before GTK/WebKit initializes threads.
+/// Applies process-wide allocator and JSC thread tuning before GTK/WebKit initializes threads.
 pub fn apply_process_memory_env() {
-    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+    for (key, val) in [
         // Limit glibc per-thread malloc arenas to reduce RSS/PSS fragmentation
         // across multi-threaded GTK and WebKit processes.
-        std::env::set_var("MALLOC_ARENA_MAX", "2");
+        ("MALLOC_ARENA_MAX", "2"),
+        // Cap JavaScriptCore concurrent JIT and parallel GC worker threads to
+        // curb multi-core idle CPU spikes and per-thread stack/heap overhead (#5).
+        ("JSC_numberOfDFGCompilerThreads", "1"),
+        ("JSC_numberOfFTLCompilerThreads", "1"),
+        ("JSC_numberOfGCMarkers", "1"),
+    ] {
+        if std::env::var_os(key).is_none() {
+            std::env::set_var(key, val);
+        }
     }
 }
 
@@ -96,6 +105,7 @@ pub fn configure_webkit_webview(wk: &webkit2gtk::WebView) {
         let dmabuf_env = std::env::var(crate::gpu::DMABUF_ENV_VAR).ok();
         if is_dmabuf_disabled_env(dmabuf_env.as_deref()) {
             settings.set_enable_webgl(false);
+            settings.set_enable_smooth_scrolling(false);
             settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
         }
     }
