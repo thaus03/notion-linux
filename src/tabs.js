@@ -135,7 +135,8 @@ class TabManager {
 
   newTab(url) {
     const targetUrl = url || DEFAULT_NOTION_URL;
-    const zoom = this.options.getDefaultZoom();
+    const active = this.model.getActiveTab();
+    const zoom = active ? active.zoom : this.options.getDefaultZoom();
     const tab = this.model.createTab(targetUrl, zoom);
     const view = this.createViewForTab(tab);
     this.layout();
@@ -265,26 +266,34 @@ class TabManager {
     }
   }
 
+  syncZoomState(nextZoom) {
+    const clamped = clampZoom(nextZoom);
+    for (const tab of this.model.tabs) {
+      tab.zoom = clamped;
+    }
+    return clamped;
+  }
+
   adjustZoom(delta) {
+    const wc = this.getActiveWebContents();
     const active = this.model.getActiveTab();
     if (!active) return;
-    const next = this.model.setZoom(active.id, active.zoom + delta);
-    const wc = this.getActiveWebContents();
-    if (wc && next !== null) wc.setZoomFactor(next);
+    const base = wc ? wc.getZoomFactor() : active.zoom;
+    const next = this.syncZoomState(base + delta);
+    if (wc) wc.setZoomFactor(next);
   }
 
   resetZoom(targetZoom) {
     const active = this.model.getActiveTab();
     if (!active) return;
-    const next = this.model.setZoom(active.id, targetZoom);
+    const next = this.syncZoomState(targetZoom);
     const wc = this.getActiveWebContents();
-    if (wc && next !== null) wc.setZoomFactor(next);
+    if (wc) wc.setZoomFactor(next);
   }
 
   applyDefaultZoomToAll(zoom) {
-    const clamped = clampZoom(zoom);
+    const clamped = this.syncZoomState(zoom);
     for (const tab of this.model.tabs) {
-      tab.zoom = clamped;
       const view = this.views.get(tab.id);
       if (view && !view.webContents.isDestroyed()) {
         view.webContents.setZoomFactor(clamped);

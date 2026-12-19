@@ -263,11 +263,20 @@ function attachWindowOpenPolicy(wc) {
   });
 }
 
+function currentEffectiveZoom() {
+  if (tabManager) {
+    const wc = tabManager.getActiveWebContents();
+    if (wc) return clampZoom(wc.getZoomFactor());
+  }
+  return currentPrefs.default_zoom;
+}
+
 function configureSecondaryWindow(win) {
   const wc = win.webContents;
-  wc.setZoomFactor(currentPrefs.default_zoom);
+  const initialZoom = currentEffectiveZoom();
+  wc.setZoomFactor(initialZoom);
   wc.on('did-finish-load', () => {
-    wc.setZoomFactor(currentPrefs.default_zoom);
+    wc.setZoomFactor(currentEffectiveZoom());
   });
 
   wc.on('will-navigate', (event, targetUrl) => {
