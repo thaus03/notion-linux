@@ -150,6 +150,8 @@ test('tab-model: manages lifecycle, wrapping switch, and inactive unloading', ()
   const t2 = model.createTab('https://www.notion.so/b', 1.1, 2000);
   const t3 = model.createTab('https://www.notion.so/c', 1.0, 3000);
 
+  // Opening t2 at t=2000 stamped t1.lastActiveAt=2000, so at t=31500 t1 is only 29.5s inactive
+  assert.deepEqual(model.findTabsToUnload(30, 31500), []);
   assert.equal(model.activeId, t3.id);
   assert.equal(model.switchRelative(1, 4000).id, t1.id);
   assert.equal(model.switchRelative(-1, 5000).id, t3.id);

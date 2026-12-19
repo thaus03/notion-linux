@@ -10,6 +10,10 @@ class TabModel {
   }
 
   createTab(url, zoom = DEFAULT_ZOOM, now = Date.now()) {
+    if (this.activeId) {
+      const prev = this.getTab(this.activeId);
+      if (prev) prev.lastActiveAt = now;
+    }
     const id = `tab-${this.nextId++}`;
     const entry = {
       id,
