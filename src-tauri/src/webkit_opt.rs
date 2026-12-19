@@ -11,6 +11,13 @@ pub fn apply_process_memory_env() {
     }
 }
 
+pub fn is_dmabuf_disabled_env(val: Option<&str>) -> bool {
+    match val.map(str::trim) {
+        None | Some("") => false,
+        Some(v) => !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "no"),
+    }
+}
+
 pub fn resolve_memory_limit_mb(env_val: Option<&str>) -> Option<u32> {
     match env_val.map(str::trim) {
         None | Some("") => Some(DEFAULT_MEMORY_LIMIT_MB),
@@ -69,7 +76,8 @@ pub fn configure_webkit_webview(wk: &webkit2gtk::WebView) {
         #[cfg(not(debug_assertions))]
         settings.set_enable_developer_extras(false);
 
-        if std::env::var(crate::gpu::DMABUF_ENV_VAR).as_deref() == Ok("1") {
+        let dmabuf_env = std::env::var(crate::gpu::DMABUF_ENV_VAR).ok();
+        if is_dmabuf_disabled_env(dmabuf_env.as_deref()) {
             settings.set_enable_webgl(false);
             settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
         }
@@ -127,5 +135,16 @@ mod tests {
             resolve_memory_limit_mb(Some("invalid")),
             Some(DEFAULT_MEMORY_LIMIT_MB)
         );
+    }
+
+    #[test]
+    fn parses_dmabuf_disabled_env_values() {
+        assert!(!is_dmabuf_disabled_env(None));
+        assert!(!is_dmabuf_disabled_env(Some("")));
+        assert!(!is_dmabuf_disabled_env(Some("0")));
+        assert!(!is_dmabuf_disabled_env(Some("false")));
+        assert!(is_dmabuf_disabled_env(Some("1")));
+        assert!(is_dmabuf_disabled_env(Some("true")));
+        assert!(is_dmabuf_disabled_env(Some("YES")));
     }
 }
