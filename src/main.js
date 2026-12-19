@@ -583,7 +583,7 @@ function buildAppMenu() {
             const focused = BrowserWindow.getFocusedWindow();
             if (focused === mainWindow && tabManager) {
               tabManager.goHome();
-            } else if (focused) {
+            } else if (focused && focused !== prefsWindow) {
               focused.webContents.loadURL(NOTION_HOME_URL);
             }
           },
