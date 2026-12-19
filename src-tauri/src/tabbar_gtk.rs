@@ -106,6 +106,22 @@ fn ensure_css_loaded() {
 
 #[cfg(target_os = "linux")]
 pub fn attach(main: &Window, app: &AppHandle) -> tauri::Result<()> {
+    if gtk::is_initialized_main_thread() {
+        return attach_on_main_thread(main, app);
+    }
+
+    let main_clone = main.clone();
+    let app_clone = app.clone();
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let res = attach_on_main_thread(&main_clone, &app_clone);
+        let _ = tx.send(res);
+    })?;
+    rx.recv().unwrap_or(Ok(()))
+}
+
+#[cfg(target_os = "linux")]
+fn attach_on_main_thread(main: &Window, app: &AppHandle) -> tauri::Result<()> {
     use gtk::prelude::*;
 
     ensure_css_loaded();
@@ -257,11 +273,19 @@ fn render_on_main_thread(app: &AppHandle, tabs: &[TabInfo]) {
 }
 
 #[cfg(target_os = "linux")]
-pub fn detach() {
-    NATIVE_TABBAR.with(|slot| {
-        *slot.borrow_mut() = None;
-    });
+pub fn detach(app: &AppHandle) {
+    if gtk::is_initialized_main_thread() {
+        NATIVE_TABBAR.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+    } else {
+        let _ = app.run_on_main_thread(|| {
+            NATIVE_TABBAR.with(|slot| {
+                *slot.borrow_mut() = None;
+            });
+        });
+    }
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn detach() {}
+pub fn detach(_app: &AppHandle) {}

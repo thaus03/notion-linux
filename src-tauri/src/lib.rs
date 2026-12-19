@@ -456,7 +456,7 @@ pub fn run() {
                     .state::<ZoomState>()
                     .remove(window.label());
                 if window.label() == "main" {
-                    crate::tabbar_gtk::detach();
+                    crate::tabbar_gtk::detach(window.app_handle());
                     window.app_handle().state::<TabsState>().clear();
                 }
             }
