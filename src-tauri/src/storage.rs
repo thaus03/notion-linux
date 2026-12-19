@@ -2,8 +2,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const APP_DATA_DIR_NAME: &str = "dev.thaus03.notion-linux";
-
 /// Injected into Notion webviews before page scripts execute.
 ///
 /// On Linux/WebKitGTK, Notion's experimental OPFS `shared-worker` PageCache
@@ -127,43 +125,6 @@ pub fn backup_and_clear_local_storage_dir(data_dir: &Path) -> Result<Option<Path
     let dst = unique_backup_path(data_dir);
     fs::rename(&src, &dst).map_err(|e| format!("falha ao mover localstorage para backup: {e}"))?;
     Ok(Some(dst))
-}
-
-fn default_linux_data_dir() -> Option<PathBuf> {
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        let trimmed = xdg.trim();
-        if !trimmed.is_empty() {
-            return Some(PathBuf::from(trimmed).join(APP_DATA_DIR_NAME));
-        }
-    }
-    std::env::var("HOME")
-        .ok()
-        .filter(|h| !h.trim().is_empty())
-        .map(|h| {
-            PathBuf::from(h)
-                .join(".local/share")
-                .join(APP_DATA_DIR_NAME)
-        })
-}
-
-pub fn apply_cli_local_storage_reset() {
-    if !std::env::args().any(|a| a == "--reset-local-storage") {
-        return;
-    }
-    if let Some(data_dir) = default_linux_data_dir() {
-        match backup_and_clear_local_storage_dir(&data_dir) {
-            Ok(Some(backup)) => {
-                eprintln!(
-                    "notion-linux: localstorage movido para {}",
-                    backup.display()
-                );
-            }
-            Ok(None) => {}
-            Err(err) => {
-                eprintln!("notion-linux: aviso ao limpar localstorage: {err}");
-            }
-        }
-    }
 }
 
 #[cfg(test)]

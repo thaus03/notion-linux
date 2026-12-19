@@ -314,6 +314,7 @@ fn handle_menu_action(app: &AppHandle, id: &str) {
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let cli_no_tray_minimize = args.iter().any(|a| a == "--no-tray-minimize");
+    let cli_reset_local_storage = args.iter().any(|a| a == "--reset-local-storage");
     let initial_url = extract_deep_link(&args).unwrap_or_else(default_url);
 
     tauri::Builder::default()
@@ -331,6 +332,9 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if argv.iter().any(|a| a == "--reset-local-storage") {
+                clear_local_data_keep_login(app);
+            }
             if let Some(target) = extract_deep_link(&argv) {
                 open_url_in_main(app, target);
             } else if app.get_window("main").is_some() {
@@ -348,6 +352,23 @@ pub fn run() {
             save_preferences
         ])
         .setup(move |app| {
+            if cli_reset_local_storage {
+                if let Ok(data_dir) = app.path().app_data_dir() {
+                    match crate::storage::backup_and_clear_local_storage_dir(&data_dir) {
+                        Ok(Some(backup)) => {
+                            eprintln!(
+                                "notion-linux: localstorage movido para {}",
+                                backup.display()
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            eprintln!("notion-linux: aviso ao limpar localstorage: {err}");
+                        }
+                    }
+                }
+            }
+
             let prefs_path = app
                 .path()
                 .app_config_dir()
