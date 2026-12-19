@@ -168,14 +168,8 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
 
     let back = MenuItem::with_id(app, "nav_back", "Voltar", true, Some("Alt+Left"))?;
     let forward = MenuItem::with_id(app, "nav_forward", "Avançar", true, Some("Alt+Right"))?;
-    let next_tab = MenuItem::with_id(app, "next_tab", "Próxima aba", true, Some("Ctrl+Tab"))?;
-    let prev_tab = MenuItem::with_id(
-        app,
-        "prev_tab",
-        "Aba anterior",
-        true,
-        Some("Ctrl+Shift+Tab"),
-    )?;
+    let next_tab = MenuItem::with_id(app, "next_tab", "Próxima aba", true, Some("Ctrl+PageDown"))?;
+    let prev_tab = MenuItem::with_id(app, "prev_tab", "Aba anterior", true, Some("Ctrl+PageUp"))?;
     let reload = MenuItem::with_id(app, "nav_reload", "Recarregar", true, Some("Ctrl+R"))?;
     let home = MenuItem::with_id(app, "nav_home", "Início", true, Some("Alt+Home"))?;
 
