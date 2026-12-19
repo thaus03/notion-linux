@@ -1,2 +1,82 @@
-# notion-linux
-Cliente desktop não oficial para o Notion no Linux (Tauri v2, .deb e .rpm)
+# Notion Linux
+
+Cliente desktop não oficial e leve para o Notion no Linux, construído com **Tauri v2** (Rust + WebKitGTK) e empacotado nativamente em **`.deb`** e **`.rpm`**.
+
+> **Aviso:** Este é um projeto independente e não possui vínculo oficial com a Notion Labs, Inc.
+
+## Recursos (v0.1)
+
+- **Notion Web em janela desktop dedicada** (`app.notion.com`) com persistência de sessão e cookies em `~/.local/share/dev.thaus03.notion-linux`.
+- **Login OAuth (Google, Apple, Microsoft, SSO):** popups de autenticação abrem em janela secundária focada compartilhando a mesma sessão.
+- **Links externos no navegador padrão:** navegações e `target="_blank"` fora do Notion/OAuth abrem automaticamente no navegador do sistema.
+- **Bandeja do sistema (tray):** fechar a janela principal minimiza para a bandeja (use `--no-tray-minimize` para fechar diretamente).
+- **Múltiplas janelas:** abra janelas adicionais (`Ctrl+N` ou pela bandeja) compartilhando a sessão.
+- **Protocolo `notion://`:** instância única que intercepta links `notion://...` e navega diretamente para a página correspondente.
+- **Atalhos de teclado:**
+  - `Ctrl+N` — Nova janela
+  - `Ctrl+W` — Fechar / ocultar janela
+  - `Ctrl+Q` — Sair
+  - `Alt+Left` / `Alt+Right` — Voltar / Avançar
+  - `Ctrl+R` — Recarregar
+  - `Alt+Home` — Ir para a página inicial
+  - `Ctrl+=` / `Ctrl+-` / `Ctrl+0` — Zoom (+ / - / padrão)
+  - `F11` — Tela cheia
+- **Compatibilidade Wayland + NVIDIA:** detecta automaticamente Wayland com driver NVIDIA e define `WEBKIT_DISABLE_DMABUF_RENDERER=1` para evitar tela branca no WebKitGTK.
+  - Forçar modo de compatibilidade: `notion-linux --gpu-compat` (ou `NOTION_LINUX_DISABLE_DMABUF=1`)
+  - Desativar detecção automática: `NOTION_LINUX_KEEP_DMABUF=1`
+
+## Instalação
+
+Baixe o pacote `.deb` (Ubuntu/Debian) ou `.rpm` (Fedora/RHEL/openSUSE) na página de [Releases](https://github.com/thaus03/notion-linux/releases):
+
+```bash
+# Ubuntu / Debian
+sudo apt install ./notion-linux_*.deb
+
+# Fedora / RHEL
+sudo dnf install ./notion-linux-*.rpm
+```
+
+## Desenvolvimento e build local
+
+### Pré-requisitos (Ubuntu / Debian)
+
+```bash
+sudo apt-get update
+sudo apt-get install -y \
+  libwebkit2gtk-4.1-dev \
+  libgtk-3-dev \
+  libayatana-appindicator3-dev \
+  librsvg2-dev \
+  libssl-dev \
+  patchelf \
+  rpm \
+  pkg-config
+```
+
+### Executar e testar
+
+```bash
+cd src-tauri
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo run
+```
+
+### Gerar pacotes `.deb` e `.rpm`
+
+```bash
+cargo install tauri-cli --version "^2" --locked
+cargo tauri build --bundles deb,rpm
+```
+
+Os pacotes são gerados em `src-tauri/target/release/bundle/deb/` e `src-tauri/target/release/bundle/rpm/`.
+
+## Limitações conhecidas
+
+- **Recursos proprietários do app oficial Windows/macOS:** o cache offline proprietário em SQLite e a captura de áudio do *AI Meeting Notes* não existem em clientes web externos.
+- **Uso de memória:** o pacote instalado é ~3 MiB (vs. >100 MiB no Electron), mas o consumo de RAM em execução depende principalmente da engine WebKitGTK carregando a SPA do Notion Web.
+
+## Licença
+
+[MIT](LICENSE)
