@@ -181,7 +181,11 @@ pub fn run() {
             minimize_to_tray,
             quitting: AtomicBool::new(false),
         })
-        .plugin(tauri_plugin_opener::init())
+        .plugin(
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             if let Some(target) = extract_deep_link(&argv) {
