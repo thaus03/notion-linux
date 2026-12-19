@@ -1,0 +1,261 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Injected into Notion webviews before page scripts execute.
+///
+/// On Linux/WebKitGTK, Notion's experimental OPFS/SQLite PageCache and
+/// `SharedWorker` coordinator can deadlock on reopen/new tabs (#9) and serve
+/// stale local page copies after reload or tab restoration (#10).
+/// Disabling `OPFS:PageCache:*` keys, `navigator.storage.getDirectory` (OPFS),
+/// and `SharedWorker` keeps Notion on its standard network-authoritative web
+/// path while preserving cookies, IndexedDB transactions, theme, and login.
+pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
+(function () {
+  try {
+    var host = (window.location && window.location.hostname || '').toLowerCase();
+    var isNotion =
+      host === 'notion.so' ||
+      host === 'notion.com' ||
+      host.endsWith('.notion.so') ||
+      host.endsWith('.notion.com');
+    if (!isNotion) return;
+
+    // 1. Disable OPFS (navigator.storage.getDirectory) so Notion does not
+    //    mount its client-side SQLite-WASM page cache on WebKitGTK.
+    try {
+      if (window.StorageManager && window.StorageManager.prototype && 'getDirectory' in window.StorageManager.prototype) {
+        Object.defineProperty(window.StorageManager.prototype, 'getDirectory', {
+          configurable: true,
+          value: undefined
+        });
+      }
+      if (navigator.storage && 'getDirectory' in navigator.storage) {
+        Object.defineProperty(navigator.storage, 'getDirectory', {
+          configurable: true,
+          value: undefined
+        });
+      }
+    } catch (_) {}
+
+    // 2. Disable SharedWorker so tabs do not share a wedged or stale
+    //    WebKitGTK worker across reloads, Ctrl+T, or tab unload/reload.
+    try {
+      if ('SharedWorker' in window) {
+        Object.defineProperty(window, 'SharedWorker', {
+          configurable: true,
+          value: undefined
+        });
+      }
+    } catch (_) {}
+
+    // 3. Block OPFS:PageCache:* and sqlite preload boot gates in localStorage.
+    var OPFS_PREFIX = 'OPFS:PageCache:';
+    var SQLITE_PREFIX = 'boot:gate:sqlite_preload';
+    var storage = window.localStorage;
+    if (!storage) return;
+
+    var isBlockedKey = function (key) {
+      return typeof key === 'string' && (
+        key.indexOf(OPFS_PREFIX) === 0 ||
+        key.indexOf(SQLITE_PREFIX) === 0
+      );
+    };
+
+    var toRemove = [];
+    for (var i = 0; i < storage.length; i++) {
+      var k = storage.key(i);
+      if (isBlockedKey(k)) {
+        toRemove.push(k);
+      }
+    }
+    for (var j = 0; j < toRemove.length; j++) {
+      storage.removeItem(toRemove[j]);
+    }
+
+    var origGet = Storage.prototype.getItem;
+    var origSet = Storage.prototype.setItem;
+    Storage.prototype.getItem = function (key) {
+      if (this === window.localStorage && isBlockedKey(key)) {
+        return null;
+      }
+      return origGet.apply(this, arguments);
+    };
+    Storage.prototype.setItem = function (key, value) {
+      if (this === window.localStorage && isBlockedKey(key)) {
+        return;
+      }
+      return origSet.apply(this, arguments);
+    };
+  } catch (_) {}
+})();
+"#;
+
+pub const NOTION_DEBUG_CONSOLE_INIT_SCRIPT: &str = r#"
+(function () {
+  try {
+    var host = (window.location && window.location.hostname) || '';
+    var hasGetDir = !!(navigator.storage && typeof navigator.storage.getDirectory === 'function');
+    var hasSW = typeof window.SharedWorker !== 'undefined';
+    var lsCount = 0;
+    try { lsCount = window.localStorage ? window.localStorage.length : -1; } catch (_) { lsCount = -2; }
+    console.log('[notion-debug] init host=' + host + ' getDirectory=' + hasGetDir + ' SharedWorker=' + hasSW + ' lsKeys=' + lsCount);
+    window.addEventListener('error', function (e) {
+      console.error('[notion-debug] error:', e.message, e.filename, e.lineno);
+    });
+    window.addEventListener('unhandledrejection', function (e) {
+      console.error('[notion-debug] unhandledrejection:', e.reason && (e.reason.stack || e.reason.message || String(e.reason)));
+    });
+    document.addEventListener('DOMContentLoaded', function () {
+      console.log('[notion-debug] DOMContentLoaded t=' + Math.round(performance.now()) + 'ms');
+    });
+    window.addEventListener('load', function () {
+      console.log('[notion-debug] load t=' + Math.round(performance.now()) + 'ms');
+    });
+  } catch (_) {}
+})();
+"#;
+
+pub fn should_disable_opfs_page_cache(allow_env: Option<&str>) -> bool {
+    !matches!(allow_env, Some("1" | "true" | "TRUE"))
+}
+
+pub fn notion_init_script() -> Option<&'static str> {
+    let allow_env = std::env::var("NOTION_LINUX_ALLOW_OPFS_CACHE").ok();
+    if should_disable_opfs_page_cache(allow_env.as_deref()) {
+        Some(NOTION_COMPAT_INIT_SCRIPT)
+    } else {
+        None
+    }
+}
+
+pub fn notion_debug_init_script() -> Option<&'static str> {
+    if crate::webkit_opt::debug_console_enabled() {
+        Some(NOTION_DEBUG_CONSOLE_INIT_SCRIPT)
+    } else {
+        None
+    }
+}
+
+fn unix_timestamp() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn unique_backup_path(data_dir: &Path) -> PathBuf {
+    let ts = unix_timestamp();
+    let base = data_dir.join(format!("localstorage.backup-{ts}"));
+    if !base.exists() {
+        return base;
+    }
+    for i in 1..1000u32 {
+        let candidate = data_dir.join(format!("localstorage.backup-{ts}-{i}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    data_dir.join(format!("localstorage.backup-{ts}-{}", std::process::id()))
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("falha ao criar backup: {e}"))?;
+    for entry in fs::read_dir(src).map_err(|e| format!("falha ao ler diretório: {e}"))? {
+        let entry = entry.map_err(|e| format!("falha ao listar entrada: {e}"))?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if src_path.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else {
+            fs::copy(&src_path, &dst_path).map_err(|e| format!("falha ao copiar arquivo: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies `data_dir/localstorage` into a timestamped backup folder while leaving
+/// the live directory intact for an active WebKitNetworkProcess.
+pub fn backup_local_storage_dir(data_dir: &Path) -> Result<Option<PathBuf>, String> {
+    let src = data_dir.join("localstorage");
+    if !src.exists() {
+        return Ok(None);
+    }
+    let dst = unique_backup_path(data_dir);
+    copy_dir_recursive(&src, &dst)?;
+    Ok(Some(dst))
+}
+
+/// Moves `data_dir/localstorage` into a timestamped backup folder before WebKitGTK
+/// starts, preserving `cookies`, `databases`, and `storage`.
+pub fn backup_and_clear_local_storage_dir(data_dir: &Path) -> Result<Option<PathBuf>, String> {
+    let src = data_dir.join("localstorage");
+    if !src.exists() {
+        return Ok(None);
+    }
+    let dst = unique_backup_path(data_dir);
+    fs::rename(&src, &dst).map_err(|e| format!("falha ao mover localstorage para backup: {e}"))?;
+    Ok(Some(dst))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "notion-linux-storage-test-{name}-{}-{}",
+            std::process::id(),
+            unix_timestamp()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn opfs_page_cache_disabled_by_default_and_overridable() {
+        assert!(should_disable_opfs_page_cache(None));
+        assert!(should_disable_opfs_page_cache(Some("0")));
+        assert!(!should_disable_opfs_page_cache(Some("1")));
+        assert!(!should_disable_opfs_page_cache(Some("true")));
+    }
+
+    #[test]
+    fn backup_and_clear_moves_only_localstorage_preserving_cookies() {
+        let dir = temp_dir("clear");
+        fs::write(dir.join("cookies"), "session=ok").unwrap();
+        fs::create_dir_all(dir.join("databases")).unwrap();
+        fs::create_dir_all(dir.join("localstorage")).unwrap();
+        fs::write(dir.join("localstorage/test.sqlite"), "data").unwrap();
+
+        let backup = backup_and_clear_local_storage_dir(&dir).unwrap().unwrap();
+        assert!(!dir.join("localstorage").exists());
+        assert!(backup.join("test.sqlite").exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("cookies")).unwrap(),
+            "session=ok"
+        );
+        assert!(dir.join("databases").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_only_copies_localstorage_without_removing_live_dir() {
+        let dir = temp_dir("copy");
+        fs::write(dir.join("cookies"), "session=ok").unwrap();
+        fs::create_dir_all(dir.join("localstorage")).unwrap();
+        fs::write(dir.join("localstorage/test.sqlite"), "data").unwrap();
+
+        let backup = backup_local_storage_dir(&dir).unwrap().unwrap();
+        assert!(dir.join("localstorage/test.sqlite").exists());
+        assert!(backup.join("test.sqlite").exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("cookies")).unwrap(),
+            "session=ok"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

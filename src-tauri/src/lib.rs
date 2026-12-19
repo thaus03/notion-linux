@@ -2,7 +2,10 @@ pub mod gpu;
 pub mod prefs;
 pub mod routing;
 pub mod shortcut;
+pub mod storage;
+pub mod tabbar_gtk;
 pub mod tabs;
+pub mod webkit_opt;
 pub mod window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -21,7 +24,8 @@ use crate::routing::{notion_deep_link_to_https, DEFAULT_NOTION_URL};
 use crate::shortcut::{apply_global_shortcut, parse_shortcut, ShortcutStatus};
 use crate::tabs::{
     active_main_tab_webview, close_tab, create_tab, relayout_main_window, show_main_window,
-    spawn_main_window, switch_tab, switch_tab_relative, TabInfo, TabsState,
+    spawn_main_window, start_inactive_tab_reaper, switch_tab_relative, unload_all_inactive_tabs,
+    TabsState,
 };
 use crate::window::{
     active_webview, focused_secondary_window, next_window_label, open_preferences_window,
@@ -38,7 +42,7 @@ struct PreferencesView {
     shortcut_warning: Option<String>,
 }
 
-fn default_url() -> Url {
+pub(crate) fn default_url() -> Url {
     Url::parse(DEFAULT_NOTION_URL).expect("valid default Notion URL")
 }
 
@@ -87,36 +91,39 @@ fn open_url_in_main(app: &AppHandle, target: Url) {
     }
 }
 
+fn clear_local_data_keep_login(app: &AppHandle) {
+    let data_dir = match app.path().app_data_dir() {
+        Ok(dir) => dir,
+        Err(err) => {
+            eprintln!("notion-linux: não foi possível localizar diretório de dados ({err}); limpeza cancelada.");
+            return;
+        }
+    };
+    if let Err(err) = crate::storage::backup_local_storage_dir(&data_dir) {
+        eprintln!(
+            "notion-linux: falha ao fazer backup de localstorage ({err}); limpeza cancelada."
+        );
+        return;
+    }
+    let clear_and_reload =
+        "try { window.localStorage.clear(); } catch (_) {} window.location.reload();";
+    for tab_id in app.state::<TabsState>().tab_ids() {
+        if let Some(wv) = app.get_webview(&tab_id) {
+            let _ = wv.eval(clear_and_reload);
+        }
+    }
+    for (label, win) in app.webview_windows() {
+        if label.starts_with("window-") {
+            let _ = win.eval(clear_and_reload);
+        }
+    }
+}
+
 fn quit_app(app: &AppHandle) {
     app.state::<AppRuntime>()
         .quitting
         .store(true, Ordering::SeqCst);
     app.exit(0);
-}
-
-#[tauri::command]
-fn list_tabs_cmd(app: AppHandle) -> Vec<TabInfo> {
-    app.state::<TabsState>().snapshot()
-}
-
-#[tauri::command]
-fn create_tab_cmd(app: AppHandle) -> Result<String, String> {
-    create_tab(&app, default_url()).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn switch_tab_cmd(app: AppHandle, tab_id: String) {
-    switch_tab(&app, &tab_id);
-}
-
-#[tauri::command]
-fn close_tab_cmd(app: AppHandle, tab_id: String) {
-    close_tab(&app, &tab_id);
-}
-
-#[tauri::command]
-fn open_preferences_cmd(app: AppHandle) -> Result<(), String> {
-    open_preferences_window(&app).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -156,6 +163,13 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
         Some("Ctrl+W"),
     )?;
     let preferences = MenuItem::with_id(app, "preferences", "Preferências…", true, Some("Ctrl+,"))?;
+    let clear_local_data = MenuItem::with_id(
+        app,
+        "clear_local_data",
+        "Limpar dados locais (manter login)",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Sair", true, Some("Ctrl+Q"))?;
 
     let file_menu = Submenu::with_items(
@@ -168,6 +182,7 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
             &close_item,
             &PredefinedMenuItem::separator(app)?,
             &preferences,
+            &clear_local_data,
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
@@ -177,6 +192,13 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     let forward = MenuItem::with_id(app, "nav_forward", "Avançar", true, Some("Alt+Right"))?;
     let next_tab = MenuItem::with_id(app, "next_tab", "Próxima aba", true, Some("Ctrl+PageDown"))?;
     let prev_tab = MenuItem::with_id(app, "prev_tab", "Aba anterior", true, Some("Ctrl+PageUp"))?;
+    let unload_inactive = MenuItem::with_id(
+        app,
+        "unload_inactive_tabs",
+        "Descarregar abas inativas agora",
+        true,
+        None::<&str>,
+    )?;
     let reload = MenuItem::with_id(app, "nav_reload", "Recarregar", true, Some("Ctrl+R"))?;
     let home = MenuItem::with_id(app, "nav_home", "Início", true, Some("Alt+Home"))?;
 
@@ -190,6 +212,7 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
             &PredefinedMenuItem::separator(app)?,
             &next_tab,
             &prev_tab,
+            &unload_inactive,
             &PredefinedMenuItem::separator(app)?,
             &reload,
             &home,
@@ -244,8 +267,10 @@ fn handle_menu_action(app: &AppHandle, id: &str) {
         "preferences" => {
             let _ = open_preferences_window(app);
         }
+        "clear_local_data" => clear_local_data_keep_login(app),
         "next_tab" => switch_tab_relative(app, 1),
         "prev_tab" => switch_tab_relative(app, -1),
+        "unload_inactive_tabs" => unload_all_inactive_tabs(app),
         "nav_back" => {
             if let Some(wv) = active_webview(app) {
                 let _ = wv.eval("window.history.back()");
@@ -258,7 +283,7 @@ fn handle_menu_action(app: &AppHandle, id: &str) {
         }
         "nav_reload" => {
             if let Some(wv) = active_webview(app) {
-                let _ = wv.reload();
+                crate::webkit_opt::reload_webview_bypass_cache(&wv);
             }
         }
         "nav_home" => {
@@ -286,6 +311,7 @@ fn handle_menu_action(app: &AppHandle, id: &str) {
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let cli_no_tray_minimize = args.iter().any(|a| a == "--no-tray-minimize");
+    let cli_reset_local_storage = args.iter().any(|a| a == "--reset-local-storage");
     let initial_url = extract_deep_link(&args).unwrap_or_else(default_url);
 
     tauri::Builder::default()
@@ -303,6 +329,9 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if argv.iter().any(|a| a == "--reset-local-storage") {
+                clear_local_data_keep_login(app);
+            }
             if let Some(target) = extract_deep_link(&argv) {
                 open_url_in_main(app, target);
             } else if app.get_window("main").is_some() {
@@ -310,16 +339,28 @@ pub fn run() {
             }
         }))
         .invoke_handler(tauri::generate_handler![
-            list_tabs_cmd,
-            create_tab_cmd,
-            switch_tab_cmd,
-            close_tab_cmd,
-            open_preferences_cmd,
             close_preferences_cmd,
             get_preferences_view,
             save_preferences
         ])
         .setup(move |app| {
+            if cli_reset_local_storage {
+                if let Ok(data_dir) = app.path().app_data_dir() {
+                    match crate::storage::backup_and_clear_local_storage_dir(&data_dir) {
+                        Ok(Some(backup)) => {
+                            eprintln!(
+                                "notion-linux: localstorage movido para {}",
+                                backup.display()
+                            );
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            eprintln!("notion-linux: aviso ao limpar localstorage: {err}");
+                        }
+                    }
+                }
+            }
+
             let prefs_path = app
                 .path()
                 .app_config_dir()
@@ -383,8 +424,10 @@ pub fn run() {
                 }
             });
 
+            crate::webkit_opt::apply_global_webkit_optimizations();
             let _ = apply_global_shortcut(app.handle(), &initial_shortcut);
             let _main_win = spawn_main_window(app.handle(), initial_url.clone())?;
+            start_inactive_tab_reaper(app.handle().clone());
 
             Ok(())
         })
@@ -413,6 +456,7 @@ pub fn run() {
                     .state::<ZoomState>()
                     .remove(window.label());
                 if window.label() == "main" {
+                    crate::tabbar_gtk::detach(window.app_handle());
                     window.app_handle().state::<TabsState>().clear();
                 }
             }

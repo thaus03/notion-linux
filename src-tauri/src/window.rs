@@ -23,6 +23,14 @@ pub struct ZoomState {
 }
 
 impl ZoomState {
+    pub fn get(&self, label: &str) -> Option<f64> {
+        self.levels
+            .lock()
+            .expect("zoom mutex poisoned")
+            .get(label)
+            .copied()
+    }
+
     pub fn set(&self, label: &str, level: f64) -> f64 {
         let clamped = ((level * 10.0).round() / 10.0).clamp(MIN_ZOOM, MAX_ZOOM);
         let mut map = self.levels.lock().expect("zoom mutex poisoned");
@@ -125,7 +133,7 @@ pub fn spawn_notion_window(
     // stale pointer-keyed entries in muda's gtk_menubars map on address reuse.
     let window_menu = crate::build_app_menu(app)?;
 
-    let win = WebviewWindowBuilder::new(app, label, WebviewUrl::External(target_url))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(target_url))
         .title(title)
         .inner_size(width, height)
         .min_inner_size(640.0, 480.0)
@@ -142,8 +150,15 @@ pub fn spawn_notion_window(
                 false
             }
         })
-        .on_new_window(move |url, features| handle_new_window(&app_for_popup, url, features))
-        .build()?;
+        .on_new_window(move |url, features| handle_new_window(&app_for_popup, url, features));
+    if let Some(init_script) = crate::storage::notion_init_script() {
+        builder = builder.initialization_script(init_script);
+    }
+    if let Some(debug_script) = crate::storage::notion_debug_init_script() {
+        builder = builder.initialization_script(debug_script);
+    }
+    let win = builder.build()?;
+    crate::webkit_opt::apply_webview_window_optimizations(&win);
 
     let default_zoom = app
         .try_state::<PrefsState>()
@@ -170,8 +185,9 @@ pub fn open_preferences_window(app: &AppHandle) -> tauri::Result<()> {
         WebviewUrl::App("preferences.html".into()),
     )
     .title("Preferências — Notion Linux")
-    .inner_size(480.0, 420.0)
-    .resizable(false)
+    .inner_size(500.0, 520.0)
+    .min_inner_size(420.0, 320.0)
+    .resizable(true)
     .focused(true)
     .build()?;
     let _ = win.set_focus();

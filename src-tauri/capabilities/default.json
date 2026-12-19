@@ -3,7 +3,7 @@
   "identifier": "default",
   "description": "Default capability for Notion Linux windows and local UI webviews",
   "windows": ["main", "window-*", "popup-*", "preferences"],
-  "webviews": ["tabbar", "preferences", "tab-*"],
+  "webviews": ["preferences", "tab-*"],
   "permissions": [
     "core:default",
     "opener:default"

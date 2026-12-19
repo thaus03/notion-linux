@@ -28,9 +28,10 @@ Cliente desktop não oficial e leve para o Notion no Linux, construído com **Ta
   - `Alt+Home` — Ir para a página inicial
   - `Ctrl+=` / `Ctrl+-` / `Ctrl+0` — Zoom (+ / - / padrão)
   - `F11` — Tela cheia
-- **Compatibilidade Wayland + NVIDIA:** detecta automaticamente Wayland com driver NVIDIA e define `WEBKIT_DISABLE_DMABUF_RENDERER=1` para evitar tela branca no WebKitGTK.
+- **Compatibilidade de GPU (Wayland + NVIDIA, VPS/VM sem GPU e xrdp):** detecta automaticamente Wayland com NVIDIA, ausência de nó de renderização DRM (`/dev/dri/renderD*`) ou sessão `xrdp`, definindo `WEBKIT_DISABLE_DMABUF_RENDERER=1` para evitar tela branca e reduzir CPU/RAM em renderização por software.
   - Forçar modo de compatibilidade: `notion-linux --gpu-compat` (ou `NOTION_LINUX_DISABLE_DMABUF=1`)
   - Desativar detecção automática: `NOTION_LINUX_KEEP_DMABUF=1`
+- **Recuperação de dados locais (manter login):** o app desativa automaticamente o cache experimental `OPFS:PageCache` (`shared-worker`) do Notion no WebKitGTK para evitar travamentos em reaberturas e múltiplas abas (`NOTION_LINUX_ALLOW_OPFS_CACHE=1` para reativar). Se ainda houver travamento no carregamento, use **Arquivo → Limpar dados locais (manter login)** ou inicie com `notion-linux --reset-local-storage` (faz backup automático de `localstorage/` preservando `cookies`).
 
 ## Instalação
 
@@ -82,7 +83,8 @@ Os pacotes são gerados em `src-tauri/target/release/bundle/deb/` e `src-tauri/t
 ## Limitações conhecidas
 
 - **Recursos proprietários do app oficial Windows/macOS:** o cache offline proprietário em SQLite e a captura de áudio do *AI Meeting Notes* não existem em clientes web externos.
-- **Uso de memória:** o pacote instalado é ~3 MiB (vs. >100 MiB no Electron), mas o consumo de RAM em execução depende principalmente da engine WebKitGTK carregando a SPA do Notion Web.
+- **Uso de memória e abas inativas:** o pacote instalado é ~3 MiB (vs. >100 MiB no Electron), a barra de abas usa GTK3 nativo (sem processo WebKit extra) e o WebKitGTK roda com `CacheModel::DocumentBrowser`, `MemoryPressureSettings` no `WebKitNetworkProcess` (padrão `256` MiB via `NOTION_LINUX_WEBKIT_MEMORY_LIMIT_MB`, `0` para desativar), page-cache desativado e WebGL desativado apenas no modo sem GPU. Abas inativas são descarregadas automaticamente após 30 s (configurável em **Preferências** ou sob demanda em **Navegação → Descarregar abas inativas agora**), recarregando a URL salva ao voltar sem perder o login. O custo base da aba ativa continua limitado pelo próprio Notion Web (SPA JavaScript/DOM + `WebKitNetworkProcess`).
+- **Ambientes sem GPU (VPS / VM / xrdp):** o app desativa automaticamente o renderizador DMABUF do WebKitGTK quando não há `/dev/dri/renderD*` ou sob `xrdp`, evitando renderização OpenGL por software (`llvmpipe`) que eleva o uso de CPU em repouso.
 
 ## Licença
 
