@@ -53,7 +53,19 @@ pub fn save_to_path(path: &Path, prefs: &Preferences) -> Result<(), String> {
     }
     let json = serde_json::to_string_pretty(prefs)
         .map_err(|e| format!("falha ao serializar preferências: {e}"))?;
-    fs::write(path, json).map_err(|e| format!("falha ao salvar preferências: {e}"))
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("preferences.json");
+    let tmp_path = path.with_file_name(format!(".{file_name}.tmp.{}", std::process::id()));
+    if let Err(e) = fs::write(&tmp_path, json) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("falha ao gravar arquivo temporário: {e}"));
+    }
+    fs::rename(&tmp_path, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        format!("falha ao substituir preferências: {e}")
+    })
 }
 
 pub struct PrefsState {
