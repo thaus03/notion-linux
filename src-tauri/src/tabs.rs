@@ -261,7 +261,7 @@ pub fn create_tab(app: &AppHandle, url: Url) -> tauri::Result<String> {
     let app_for_title = app.clone();
     let tab_id_for_title = tab_id.clone();
 
-    let builder = WebviewBuilder::new(&tab_id, WebviewUrl::External(url))
+    let mut builder = WebviewBuilder::new(&tab_id, WebviewUrl::External(url))
         .on_navigation(move |nav_url| {
             if is_web_navigation_url(nav_url) {
                 true
@@ -283,6 +283,9 @@ pub fn create_tab(app: &AppHandle, url: Url) -> tauri::Result<String> {
                 emit_tabs_updated(&app_for_title, &tabs);
             }
         });
+    if let Some(init_script) = crate::storage::notion_init_script() {
+        builder = builder.initialization_script(init_script);
+    }
 
     let webview = main.add_child(
         builder,

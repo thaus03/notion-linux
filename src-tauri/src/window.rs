@@ -125,7 +125,7 @@ pub fn spawn_notion_window(
     // stale pointer-keyed entries in muda's gtk_menubars map on address reuse.
     let window_menu = crate::build_app_menu(app)?;
 
-    let win = WebviewWindowBuilder::new(app, label, WebviewUrl::External(target_url))
+    let mut builder = WebviewWindowBuilder::new(app, label, WebviewUrl::External(target_url))
         .title(title)
         .inner_size(width, height)
         .min_inner_size(640.0, 480.0)
@@ -142,8 +142,11 @@ pub fn spawn_notion_window(
                 false
             }
         })
-        .on_new_window(move |url, features| handle_new_window(&app_for_popup, url, features))
-        .build()?;
+        .on_new_window(move |url, features| handle_new_window(&app_for_popup, url, features));
+    if let Some(init_script) = crate::storage::notion_init_script() {
+        builder = builder.initialization_script(init_script);
+    }
+    let win = builder.build()?;
 
     let default_zoom = app
         .try_state::<PrefsState>()

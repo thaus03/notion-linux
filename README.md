@@ -31,6 +31,7 @@ Cliente desktop não oficial e leve para o Notion no Linux, construído com **Ta
 - **Compatibilidade de GPU (Wayland + NVIDIA, VPS/VM sem GPU e xrdp):** detecta automaticamente Wayland com NVIDIA, ausência de nó de renderização DRM (`/dev/dri/renderD*`) ou sessão `xrdp`, definindo `WEBKIT_DISABLE_DMABUF_RENDERER=1` para evitar tela branca e reduzir CPU/RAM em renderização por software.
   - Forçar modo de compatibilidade: `notion-linux --gpu-compat` (ou `NOTION_LINUX_DISABLE_DMABUF=1`)
   - Desativar detecção automática: `NOTION_LINUX_KEEP_DMABUF=1`
+- **Recuperação de dados locais (manter login):** o app desativa automaticamente o cache experimental `OPFS:PageCache` (`shared-worker`) do Notion no WebKitGTK para evitar travamentos em reaberturas e múltiplas abas (`NOTION_LINUX_ALLOW_OPFS_CACHE=1` para reativar). Se ainda houver travamento no carregamento, use **Arquivo → Limpar dados locais (manter login)** ou inicie com `notion-linux --reset-local-storage` (faz backup automático de `localstorage/` preservando `cookies`).
 
 ## Instalação
 

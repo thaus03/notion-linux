@@ -2,6 +2,7 @@ pub mod gpu;
 pub mod prefs;
 pub mod routing;
 pub mod shortcut;
+pub mod storage;
 pub mod tabs;
 pub mod window;
 
@@ -87,6 +88,24 @@ fn open_url_in_main(app: &AppHandle, target: Url) {
     }
 }
 
+fn clear_local_data_keep_login(app: &AppHandle) {
+    if let Ok(data_dir) = app.path().app_data_dir() {
+        let _ = crate::storage::backup_local_storage_dir(&data_dir);
+    }
+    let clear_and_reload =
+        "try { window.localStorage.clear(); } catch (_) {} window.location.reload();";
+    for tab_id in app.state::<TabsState>().tab_ids() {
+        if let Some(wv) = app.get_webview(&tab_id) {
+            let _ = wv.eval(clear_and_reload);
+        }
+    }
+    for (label, win) in app.webview_windows() {
+        if label.starts_with("window-") {
+            let _ = win.eval(clear_and_reload);
+        }
+    }
+}
+
 fn quit_app(app: &AppHandle) {
     app.state::<AppRuntime>()
         .quitting
@@ -156,6 +175,13 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
         Some("Ctrl+W"),
     )?;
     let preferences = MenuItem::with_id(app, "preferences", "Preferências…", true, Some("Ctrl+,"))?;
+    let clear_local_data = MenuItem::with_id(
+        app,
+        "clear_local_data",
+        "Limpar dados locais (manter login)",
+        true,
+        None::<&str>,
+    )?;
     let quit = MenuItem::with_id(app, "quit", "Sair", true, Some("Ctrl+Q"))?;
 
     let file_menu = Submenu::with_items(
@@ -168,6 +194,7 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
             &close_item,
             &PredefinedMenuItem::separator(app)?,
             &preferences,
+            &clear_local_data,
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
@@ -244,6 +271,7 @@ fn handle_menu_action(app: &AppHandle, id: &str) {
         "preferences" => {
             let _ = open_preferences_window(app);
         }
+        "clear_local_data" => clear_local_data_keep_login(app),
         "next_tab" => switch_tab_relative(app, 1),
         "prev_tab" => switch_tab_relative(app, -1),
         "nav_back" => {

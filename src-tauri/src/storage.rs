@@ -1,0 +1,229 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const APP_DATA_DIR_NAME: &str = "dev.thaus03.notion-linux";
+
+/// Injected into Notion webviews before page scripts execute.
+///
+/// On Linux/WebKitGTK, Notion's experimental OPFS `shared-worker` PageCache
+/// (configured via `OPFS:PageCache:BootupRegistry:config` in `localStorage`)
+/// can deadlock/spin across app restarts and secondary tabs/windows (#9).
+/// Blocking only `OPFS:PageCache:*` keys keeps Notion on its standard web boot
+/// path while preserving cookies, IndexedDB, theme, and other user preferences.
+pub const NOTION_COMPAT_INIT_SCRIPT: &str = r#"
+(function () {
+  try {
+    var host = (window.location && window.location.hostname || '').toLowerCase();
+    var isNotion =
+      host === 'notion.so' ||
+      host === 'notion.com' ||
+      host.endsWith('.notion.so') ||
+      host.endsWith('.notion.com');
+    if (!isNotion) return;
+
+    var PREFIX = 'OPFS:PageCache:';
+    var storage = window.localStorage;
+    if (!storage) return;
+
+    var toRemove = [];
+    for (var i = 0; i < storage.length; i++) {
+      var k = storage.key(i);
+      if (k && k.indexOf(PREFIX) === 0) {
+        toRemove.push(k);
+      }
+    }
+    for (var j = 0; j < toRemove.length; j++) {
+      storage.removeItem(toRemove[j]);
+    }
+
+    var origGet = Storage.prototype.getItem;
+    var origSet = Storage.prototype.setItem;
+    Storage.prototype.getItem = function (key) {
+      if (this === window.localStorage && typeof key === 'string' && key.indexOf(PREFIX) === 0) {
+        return null;
+      }
+      return origGet.apply(this, arguments);
+    };
+    Storage.prototype.setItem = function (key, value) {
+      if (this === window.localStorage && typeof key === 'string' && key.indexOf(PREFIX) === 0) {
+        return;
+      }
+      return origSet.apply(this, arguments);
+    };
+  } catch (_) {}
+})();
+"#;
+
+pub fn should_disable_opfs_page_cache(allow_env: Option<&str>) -> bool {
+    !matches!(allow_env, Some("1" | "true" | "TRUE"))
+}
+
+pub fn notion_init_script() -> Option<&'static str> {
+    let allow_env = std::env::var("NOTION_LINUX_ALLOW_OPFS_CACHE").ok();
+    if should_disable_opfs_page_cache(allow_env.as_deref()) {
+        Some(NOTION_COMPAT_INIT_SCRIPT)
+    } else {
+        None
+    }
+}
+
+fn unix_timestamp() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn unique_backup_path(data_dir: &Path) -> PathBuf {
+    let ts = unix_timestamp();
+    let base = data_dir.join(format!("localstorage.backup-{ts}"));
+    if !base.exists() {
+        return base;
+    }
+    for i in 1..1000u32 {
+        let candidate = data_dir.join(format!("localstorage.backup-{ts}-{i}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    data_dir.join(format!("localstorage.backup-{ts}-{}", std::process::id()))
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("falha ao criar backup: {e}"))?;
+    for entry in fs::read_dir(src).map_err(|e| format!("falha ao ler diretório: {e}"))? {
+        let entry = entry.map_err(|e| format!("falha ao listar entrada: {e}"))?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if src_path.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else {
+            fs::copy(&src_path, &dst_path).map_err(|e| format!("falha ao copiar arquivo: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Copies `data_dir/localstorage` into a timestamped backup folder while leaving
+/// the live directory intact for an active WebKitNetworkProcess.
+pub fn backup_local_storage_dir(data_dir: &Path) -> Result<Option<PathBuf>, String> {
+    let src = data_dir.join("localstorage");
+    if !src.exists() {
+        return Ok(None);
+    }
+    let dst = unique_backup_path(data_dir);
+    copy_dir_recursive(&src, &dst)?;
+    Ok(Some(dst))
+}
+
+/// Moves `data_dir/localstorage` into a timestamped backup folder before WebKitGTK
+/// starts, preserving `cookies`, `databases`, and `storage`.
+pub fn backup_and_clear_local_storage_dir(data_dir: &Path) -> Result<Option<PathBuf>, String> {
+    let src = data_dir.join("localstorage");
+    if !src.exists() {
+        return Ok(None);
+    }
+    let dst = unique_backup_path(data_dir);
+    fs::rename(&src, &dst).map_err(|e| format!("falha ao mover localstorage para backup: {e}"))?;
+    Ok(Some(dst))
+}
+
+fn default_linux_data_dir() -> Option<PathBuf> {
+    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
+        let trimmed = xdg.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed).join(APP_DATA_DIR_NAME));
+        }
+    }
+    std::env::var("HOME")
+        .ok()
+        .filter(|h| !h.trim().is_empty())
+        .map(|h| {
+            PathBuf::from(h)
+                .join(".local/share")
+                .join(APP_DATA_DIR_NAME)
+        })
+}
+
+pub fn apply_cli_local_storage_reset() {
+    if !std::env::args().any(|a| a == "--reset-local-storage") {
+        return;
+    }
+    if let Some(data_dir) = default_linux_data_dir() {
+        match backup_and_clear_local_storage_dir(&data_dir) {
+            Ok(Some(backup)) => {
+                eprintln!(
+                    "notion-linux: localstorage movido para {}",
+                    backup.display()
+                );
+            }
+            Ok(None) => {}
+            Err(err) => {
+                eprintln!("notion-linux: aviso ao limpar localstorage: {err}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "notion-linux-storage-test-{name}-{}-{}",
+            std::process::id(),
+            unix_timestamp()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn opfs_page_cache_disabled_by_default_and_overridable() {
+        assert!(should_disable_opfs_page_cache(None));
+        assert!(should_disable_opfs_page_cache(Some("0")));
+        assert!(!should_disable_opfs_page_cache(Some("1")));
+        assert!(!should_disable_opfs_page_cache(Some("true")));
+    }
+
+    #[test]
+    fn backup_and_clear_moves_only_localstorage_preserving_cookies() {
+        let dir = temp_dir("clear");
+        fs::write(dir.join("cookies"), "session=ok").unwrap();
+        fs::create_dir_all(dir.join("databases")).unwrap();
+        fs::create_dir_all(dir.join("localstorage")).unwrap();
+        fs::write(dir.join("localstorage/test.sqlite"), "data").unwrap();
+
+        let backup = backup_and_clear_local_storage_dir(&dir).unwrap().unwrap();
+        assert!(!dir.join("localstorage").exists());
+        assert!(backup.join("test.sqlite").exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("cookies")).unwrap(),
+            "session=ok"
+        );
+        assert!(dir.join("databases").exists());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backup_only_copies_localstorage_without_removing_live_dir() {
+        let dir = temp_dir("copy");
+        fs::write(dir.join("cookies"), "session=ok").unwrap();
+        fs::create_dir_all(dir.join("localstorage")).unwrap();
+        fs::write(dir.join("localstorage/test.sqlite"), "data").unwrap();
+
+        let backup = backup_local_storage_dir(&dir).unwrap().unwrap();
+        assert!(dir.join("localstorage/test.sqlite").exists());
+        assert!(backup.join("test.sqlite").exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("cookies")).unwrap(),
+            "session=ok"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
