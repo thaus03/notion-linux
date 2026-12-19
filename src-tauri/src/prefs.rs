@@ -8,6 +8,9 @@ pub const MIN_ZOOM: f64 = 0.5;
 pub const MAX_ZOOM: f64 = 2.5;
 pub const DEFAULT_ZOOM: f64 = 1.0;
 pub const DEFAULT_GLOBAL_SHORTCUT: &str = "Ctrl+Alt+N";
+pub const DEFAULT_INACTIVE_TAB_UNLOAD_SECS: u64 = 30;
+pub const MIN_INACTIVE_TAB_UNLOAD_SECS: u64 = 10;
+pub const MAX_INACTIVE_TAB_UNLOAD_SECS: u64 = 3600;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
@@ -15,6 +18,7 @@ pub struct Preferences {
     pub minimize_to_tray: bool,
     pub default_zoom: f64,
     pub global_shortcut: String,
+    pub inactive_tab_unload_secs: u64,
 }
 
 impl Default for Preferences {
@@ -23,6 +27,7 @@ impl Default for Preferences {
             minimize_to_tray: true,
             default_zoom: DEFAULT_ZOOM,
             global_shortcut: DEFAULT_GLOBAL_SHORTCUT.to_string(),
+            inactive_tab_unload_secs: DEFAULT_INACTIVE_TAB_UNLOAD_SECS,
         }
     }
 }
@@ -34,6 +39,11 @@ impl Preferences {
         }
         self.default_zoom = ((self.default_zoom * 10.0).round() / 10.0).clamp(MIN_ZOOM, MAX_ZOOM);
         self.global_shortcut = self.global_shortcut.trim().to_string();
+        if self.inactive_tab_unload_secs > 0 {
+            self.inactive_tab_unload_secs = self
+                .inactive_tab_unload_secs
+                .clamp(MIN_INACTIVE_TAB_UNLOAD_SECS, MAX_INACTIVE_TAB_UNLOAD_SECS);
+        }
         self
     }
 }
@@ -96,6 +106,10 @@ impl PrefsState {
         self.get().default_zoom
     }
 
+    pub fn inactive_tab_unload_secs(&self) -> u64 {
+        self.get().inactive_tab_unload_secs
+    }
+
     pub fn update(&self, next: Preferences) -> Result<Preferences, String> {
         let sanitized = next.sanitized();
         save_to_path(&self.path, &sanitized)?;
@@ -123,10 +137,19 @@ mod tests {
             minimize_to_tray: false,
             default_zoom: 9.9,
             global_shortcut: "  Ctrl+Alt+Space  ".into(),
+            inactive_tab_unload_secs: 3,
         }
         .sanitized();
         assert_eq!(p.default_zoom, MAX_ZOOM);
         assert_eq!(p.global_shortcut, "Ctrl+Alt+Space");
+        assert_eq!(p.inactive_tab_unload_secs, MIN_INACTIVE_TAB_UNLOAD_SECS);
+
+        let disabled = Preferences {
+            inactive_tab_unload_secs: 0,
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(disabled.inactive_tab_unload_secs, 0);
 
         let nan = Preferences {
             default_zoom: f64::NAN,
@@ -147,9 +170,11 @@ mod tests {
                 minimize_to_tray: false,
                 default_zoom: 1.2,
                 global_shortcut: "Super+Shift+N".into(),
+                inactive_tab_unload_secs: 60,
             })
             .expect("save preferences");
         assert_eq!(updated.default_zoom, 1.2);
+        assert_eq!(updated.inactive_tab_unload_secs, 60);
         assert!(!state.effective_minimize_to_tray());
 
         let reloaded = PrefsState::load(path.clone(), false);

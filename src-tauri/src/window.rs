@@ -23,6 +23,14 @@ pub struct ZoomState {
 }
 
 impl ZoomState {
+    pub fn get(&self, label: &str) -> Option<f64> {
+        self.levels
+            .lock()
+            .expect("zoom mutex poisoned")
+            .get(label)
+            .copied()
+    }
+
     pub fn set(&self, label: &str, level: f64) -> f64 {
         let clamped = ((level * 10.0).round() / 10.0).clamp(MIN_ZOOM, MAX_ZOOM);
         let mut map = self.levels.lock().expect("zoom mutex poisoned");
@@ -147,6 +155,7 @@ pub fn spawn_notion_window(
         builder = builder.initialization_script(init_script);
     }
     let win = builder.build()?;
+    crate::webkit_opt::apply_webview_window_optimizations(&win);
 
     let default_zoom = app
         .try_state::<PrefsState>()

@@ -83,7 +83,7 @@ Os pacotes são gerados em `src-tauri/target/release/bundle/deb/` e `src-tauri/t
 ## Limitações conhecidas
 
 - **Recursos proprietários do app oficial Windows/macOS:** o cache offline proprietário em SQLite e a captura de áudio do *AI Meeting Notes* não existem em clientes web externos.
-- **Uso de memória por aba:** o pacote instalado é ~3 MiB (vs. >100 MiB no Electron), mas cada aba/janela aberta executa um processo `WebKitWebProcess` dedicado com a SPA completa do Notion Web (~500 MiB–1 GB por aba, semelhante a abas no navegador). Abas inativas permanecem carregadas até serem fechadas.
+- **Uso de memória e abas inativas:** o pacote instalado é ~3 MiB (vs. >100 MiB no Electron), a barra de abas usa GTK3 nativo (sem processo WebKit extra) e o WebKitGTK roda com `CacheModel::DocumentViewer`, `MemoryPressureSettings` (padrão `512` MiB via `NOTION_LINUX_WEBKIT_MEMORY_LIMIT_MB`, `0` para desativar) e WebGL/page-cache desativados. Abas inativas são descarregadas automaticamente após 30 s (configurável em **Preferências** ou sob demanda em **Navegação → Descarregar abas inativas agora**), recarregando a URL salva ao voltar sem perder o login. O custo base da aba ativa continua limitado pelo próprio Notion Web (SPA JavaScript/DOM + `WebKitNetworkProcess`).
 - **Ambientes sem GPU (VPS / VM / xrdp):** o app desativa automaticamente o renderizador DMABUF do WebKitGTK quando não há `/dev/dri/renderD*` ou sob `xrdp`, evitando renderização OpenGL por software (`llvmpipe`) que eleva o uso de CPU em repouso.
 
 ## Licença

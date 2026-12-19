@@ -78,7 +78,8 @@
       color: var(--muted);
       line-height: 1.4;
     }
-    input[type="text"] {
+    input[type="text"],
+    select {
       width: 100%;
       padding: 8px 10px;
       border-radius: 6px;
@@ -88,7 +89,11 @@
       font-size: 13px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     }
-    input[type="text"]:focus {
+    select {
+      font-family: inherit;
+    }
+    input[type="text"]:focus,
+    select:focus {
       outline: 2px solid var(--accent);
       border-color: transparent;
     }
@@ -174,6 +179,19 @@
           <input id="global-shortcut" type="text" placeholder="Ctrl+Alt+N (vazio para desativar)">
           <div class="hint">Exemplos: Ctrl+Alt+N, Super+Shift+N. No Wayland, o compositor pode restringir atalhos globais.</div>
         </div>
+
+        <div class="field">
+          <label for="inactive-tab-unload">Descarregar abas inativas para economizar RAM</label>
+          <select id="inactive-tab-unload">
+            <option value="0">Desativado</option>
+            <option value="15">Após 15 segundos</option>
+            <option value="30">Após 30 segundos (padrão)</option>
+            <option value="60">Após 1 minuto</option>
+            <option value="120">Após 2 minutos</option>
+            <option value="300">Após 5 minutos</option>
+          </select>
+          <div class="hint">Libera o processo WebKit de abas em segundo plano mantendo o login e a URL. A aba recarrega automaticamente ao voltar.</div>
+        </div>
       </div>
     </div>
 
@@ -192,7 +210,19 @@
     const zoomEl = document.getElementById('default-zoom');
     const zoomLabel = document.getElementById('zoom-label');
     const shortcutEl = document.getElementById('global-shortcut');
+    const unloadEl = document.getElementById('inactive-tab-unload');
     const statusEl = document.getElementById('status');
+
+    function setUnloadValue(secs) {
+      const str = String(Number(secs) || 0);
+      if (!Array.from(unloadEl.options).some((opt) => opt.value === str)) {
+        const opt = document.createElement('option');
+        opt.value = str;
+        opt.textContent = `Após ${str} segundos (personalizado)`;
+        unloadEl.appendChild(opt);
+      }
+      unloadEl.value = str;
+    }
 
     function renderZoom(val) {
       zoomEl.value = Number(val).toFixed(1);
@@ -210,6 +240,7 @@
         minimizeEl.checked = Boolean(res.preferences.minimize_to_tray);
         renderZoom(res.preferences.default_zoom);
         shortcutEl.value = res.preferences.global_shortcut || '';
+        setUnloadValue(res.preferences.inactive_tab_unload_secs);
         if (res.shortcut_warning) {
           setStatus(`Aviso do atalho global: ${res.shortcut_warning}`, 'error');
         }
@@ -224,6 +255,7 @@
       minimizeEl.checked = true;
       renderZoom(1.0);
       shortcutEl.value = 'Ctrl+Alt+N';
+      setUnloadValue(30);
       setStatus('Padrões carregados — clique em Salvar para aplicar.', '');
     });
 
@@ -236,11 +268,13 @@
             minimize_to_tray: minimizeEl.checked,
             default_zoom: parseFloat(zoomEl.value),
             global_shortcut: shortcutEl.value.trim(),
+            inactive_tab_unload_secs: parseInt(unloadEl.value, 10) || 0,
           },
         });
         minimizeEl.checked = Boolean(res.preferences.minimize_to_tray);
         renderZoom(res.preferences.default_zoom);
         shortcutEl.value = res.preferences.global_shortcut || '';
+        setUnloadValue(res.preferences.inactive_tab_unload_secs);
         if (res.shortcut_warning) {
           setStatus(`Preferências salvas, mas o atalho global falhou: ${res.shortcut_warning}`, 'error');
         } else {

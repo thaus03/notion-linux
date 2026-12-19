@@ -1,0 +1,128 @@
+pub const DEFAULT_MEMORY_LIMIT_MB: u32 = 512;
+pub const MIN_MEMORY_LIMIT_MB: u32 = 256;
+pub const MAX_MEMORY_LIMIT_MB: u32 = 4096;
+
+/// Applies process-wide allocator tuning before GTK/WebKit initializes threads.
+pub fn apply_process_memory_env() {
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        // Limit glibc per-thread malloc arenas to reduce RSS/PSS fragmentation
+        // across multi-threaded GTK and WebKit processes.
+        std::env::set_var("MALLOC_ARENA_MAX", "2");
+    }
+}
+
+pub fn resolve_memory_limit_mb(env_val: Option<&str>) -> Option<u32> {
+    match env_val.map(str::trim) {
+        None | Some("") => Some(DEFAULT_MEMORY_LIMIT_MB),
+        Some("0") => None,
+        Some(raw) => raw
+            .parse::<u32>()
+            .ok()
+            .map(|mb| mb.clamp(MIN_MEMORY_LIMIT_MB, MAX_MEMORY_LIMIT_MB))
+            .or(Some(DEFAULT_MEMORY_LIMIT_MB)),
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn apply_global_webkit_optimizations() {
+    use webkit2gtk::{
+        CacheModel, MemoryPressureSettings, WebContext, WebContextExt, WebsiteDataManager,
+    };
+
+    let limit_env = std::env::var("NOTION_LINUX_WEBKIT_MEMORY_LIMIT_MB").ok();
+    if let Some(limit_mb) = resolve_memory_limit_mb(limit_env.as_deref()) {
+        let mut settings = MemoryPressureSettings::new();
+        settings.set_memory_limit(limit_mb);
+        settings.set_conservative_threshold(0.60);
+        settings.set_strict_threshold(0.80);
+        // Never kill the WebProcess on pressure; only trigger GC and cache pruning.
+        settings.set_kill_threshold(0.0);
+        settings.set_poll_interval(10.0);
+        WebsiteDataManager::set_memory_pressure_settings(&mut settings);
+    }
+
+    if let Some(ctx) = WebContext::default() {
+        ctx.set_cache_model(CacheModel::DocumentViewer);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn apply_global_webkit_optimizations() {}
+
+#[cfg(target_os = "linux")]
+pub fn configure_webkit_webview(wk: &webkit2gtk::WebView) {
+    use webkit2gtk::{
+        CacheModel, HardwareAccelerationPolicy, SettingsExt, WebContextExt, WebViewExt,
+    };
+
+    if let Some(ctx) = wk.context() {
+        ctx.set_cache_model(CacheModel::DocumentViewer);
+    }
+
+    if let Some(settings) = WebViewExt::settings(wk) {
+        settings.set_enable_page_cache(false);
+        settings.set_enable_webgl(false);
+        settings.set_enable_media_stream(false);
+        settings.set_enable_webrtc(false);
+        #[cfg(not(debug_assertions))]
+        settings.set_enable_developer_extras(false);
+
+        if std::env::var(crate::gpu::DMABUF_ENV_VAR).as_deref() == Ok("1") {
+            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+        }
+    }
+}
+
+pub fn apply_webview_optimizations(webview: &tauri::Webview) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = webview.with_webview(|platform_wv| {
+            configure_webkit_webview(&platform_wv.inner());
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = webview;
+    }
+}
+
+pub fn apply_webview_window_optimizations(win: &tauri::WebviewWindow) {
+    #[cfg(target_os = "linux")]
+    {
+        let _ = win.with_webview(|platform_wv| {
+            configure_webkit_webview(&platform_wv.inner());
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = win;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_and_clamps_memory_limit() {
+        assert_eq!(resolve_memory_limit_mb(None), Some(DEFAULT_MEMORY_LIMIT_MB));
+        assert_eq!(
+            resolve_memory_limit_mb(Some("")),
+            Some(DEFAULT_MEMORY_LIMIT_MB)
+        );
+        assert_eq!(resolve_memory_limit_mb(Some("0")), None);
+        assert_eq!(
+            resolve_memory_limit_mb(Some("100")),
+            Some(MIN_MEMORY_LIMIT_MB)
+        );
+        assert_eq!(resolve_memory_limit_mb(Some("768")), Some(768));
+        assert_eq!(
+            resolve_memory_limit_mb(Some("99999")),
+            Some(MAX_MEMORY_LIMIT_MB)
+        );
+        assert_eq!(
+            resolve_memory_limit_mb(Some("invalid")),
+            Some(DEFAULT_MEMORY_LIMIT_MB)
+        );
+    }
+}

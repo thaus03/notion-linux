@@ -3,7 +3,9 @@ pub mod prefs;
 pub mod routing;
 pub mod shortcut;
 pub mod storage;
+pub mod tabbar_gtk;
 pub mod tabs;
+pub mod webkit_opt;
 pub mod window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +24,8 @@ use crate::routing::{notion_deep_link_to_https, DEFAULT_NOTION_URL};
 use crate::shortcut::{apply_global_shortcut, parse_shortcut, ShortcutStatus};
 use crate::tabs::{
     active_main_tab_webview, close_tab, create_tab, relayout_main_window, show_main_window,
-    spawn_main_window, switch_tab, switch_tab_relative, TabInfo, TabsState,
+    spawn_main_window, start_inactive_tab_reaper, switch_tab_relative, unload_all_inactive_tabs,
+    TabsState,
 };
 use crate::window::{
     active_webview, focused_secondary_window, next_window_label, open_preferences_window,
@@ -39,7 +42,7 @@ struct PreferencesView {
     shortcut_warning: Option<String>,
 }
 
-fn default_url() -> Url {
+pub(crate) fn default_url() -> Url {
     Url::parse(DEFAULT_NOTION_URL).expect("valid default Notion URL")
 }
 
@@ -124,31 +127,6 @@ fn quit_app(app: &AppHandle) {
 }
 
 #[tauri::command]
-fn list_tabs_cmd(app: AppHandle) -> Vec<TabInfo> {
-    app.state::<TabsState>().snapshot()
-}
-
-#[tauri::command]
-fn create_tab_cmd(app: AppHandle) -> Result<String, String> {
-    create_tab(&app, default_url()).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn switch_tab_cmd(app: AppHandle, tab_id: String) {
-    switch_tab(&app, &tab_id);
-}
-
-#[tauri::command]
-fn close_tab_cmd(app: AppHandle, tab_id: String) {
-    close_tab(&app, &tab_id);
-}
-
-#[tauri::command]
-fn open_preferences_cmd(app: AppHandle) -> Result<(), String> {
-    open_preferences_window(&app).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 fn close_preferences_cmd(app: AppHandle) {
     if let Some(win) = app.get_webview_window("preferences") {
         let _ = win.close();
@@ -214,6 +192,13 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
     let forward = MenuItem::with_id(app, "nav_forward", "Avançar", true, Some("Alt+Right"))?;
     let next_tab = MenuItem::with_id(app, "next_tab", "Próxima aba", true, Some("Ctrl+PageDown"))?;
     let prev_tab = MenuItem::with_id(app, "prev_tab", "Aba anterior", true, Some("Ctrl+PageUp"))?;
+    let unload_inactive = MenuItem::with_id(
+        app,
+        "unload_inactive_tabs",
+        "Descarregar abas inativas agora",
+        true,
+        None::<&str>,
+    )?;
     let reload = MenuItem::with_id(app, "nav_reload", "Recarregar", true, Some("Ctrl+R"))?;
     let home = MenuItem::with_id(app, "nav_home", "Início", true, Some("Alt+Home"))?;
 
@@ -227,6 +212,7 @@ pub(crate) fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>>
             &PredefinedMenuItem::separator(app)?,
             &next_tab,
             &prev_tab,
+            &unload_inactive,
             &PredefinedMenuItem::separator(app)?,
             &reload,
             &home,
@@ -284,6 +270,7 @@ fn handle_menu_action(app: &AppHandle, id: &str) {
         "clear_local_data" => clear_local_data_keep_login(app),
         "next_tab" => switch_tab_relative(app, 1),
         "prev_tab" => switch_tab_relative(app, -1),
+        "unload_inactive_tabs" => unload_all_inactive_tabs(app),
         "nav_back" => {
             if let Some(wv) = active_webview(app) {
                 let _ = wv.eval("window.history.back()");
@@ -352,11 +339,6 @@ pub fn run() {
             }
         }))
         .invoke_handler(tauri::generate_handler![
-            list_tabs_cmd,
-            create_tab_cmd,
-            switch_tab_cmd,
-            close_tab_cmd,
-            open_preferences_cmd,
             close_preferences_cmd,
             get_preferences_view,
             save_preferences
@@ -442,8 +424,10 @@ pub fn run() {
                 }
             });
 
+            crate::webkit_opt::apply_global_webkit_optimizations();
             let _ = apply_global_shortcut(app.handle(), &initial_shortcut);
             let _main_win = spawn_main_window(app.handle(), initial_url.clone())?;
+            start_inactive_tab_reaper(app.handle().clone());
 
             Ok(())
         })
@@ -472,6 +456,7 @@ pub fn run() {
                     .state::<ZoomState>()
                     .remove(window.label());
                 if window.label() == "main" {
+                    crate::tabbar_gtk::detach();
                     window.app_handle().state::<TabsState>().clear();
                 }
             }
