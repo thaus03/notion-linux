@@ -20,6 +20,24 @@ function loadErrorPage(wc, { kind, url, detail }) {
   }).catch(() => {});
 }
 
+function extractErrorRetryUrl(currentUrl, fallbackUrl) {
+  try {
+    const parsed = new URL(currentUrl);
+    if (parsed.protocol === 'file:') {
+      const target = parsed.searchParams.get('url');
+      if (target) {
+        const candidate = new URL(target);
+        if (candidate.protocol === 'http:' || candidate.protocol === 'https:') {
+          return candidate.toString();
+        }
+      }
+    }
+  } catch {
+    // ignore malformed URL
+  }
+  return fallbackUrl || DEFAULT_NOTION_URL;
+}
+
 class TabManager {
   constructor(mainWindow, options) {
     this.win = mainWindow;
@@ -330,8 +348,9 @@ class TabManager {
     const wc = this.getActiveWebContents();
     const active = this.model.getActiveTab();
     if (!wc) return;
-    if (wc.getURL().startsWith('file:')) {
-      wc.loadURL((active && active.url) || DEFAULT_NOTION_URL);
+    const currentUrl = wc.getURL();
+    if (currentUrl.startsWith('file:')) {
+      wc.loadURL(extractErrorRetryUrl(currentUrl, active && active.url));
       return;
     }
     if (bypassCache) {
@@ -408,4 +427,4 @@ class TabManager {
   }
 }
 
-module.exports = { TabManager, TAB_BAR_HEIGHT, loadErrorPage };
+module.exports = { TabManager, TAB_BAR_HEIGHT, loadErrorPage, extractErrorRetryUrl };

@@ -33,7 +33,7 @@ const {
   clampZoom,
   validateGlobalShortcut,
 } = require('./prefs');
-const { TabManager, loadErrorPage } = require('./tabs');
+const { TabManager, loadErrorPage, extractErrorRetryUrl } = require('./tabs');
 
 const PREFS_FILE = resolvePreferencesPath();
 const ICON_PATH = path.join(__dirname, '..', 'assets', 'icons', 'icon.png');
@@ -151,7 +151,7 @@ function attachInputShortcuts(wc, { isTab = false, win = null } = {}) {
       if (isTab && tabManager) {
         tabManager.reloadActive(Boolean(input.shift));
       } else if (wc.getURL().startsWith('file:')) {
-        wc.loadURL(DEFAULT_NOTION_URL);
+        wc.loadURL(extractErrorRetryUrl(wc.getURL(), DEFAULT_NOTION_URL));
       } else if (input.shift) {
         wc.reloadIgnoringCache();
       } else {
@@ -619,8 +619,9 @@ function buildAppMenu() {
             if (focused === mainWindow && tabManager) {
               tabManager.reloadActive(false);
             } else if (focused && focused !== prefsWindow) {
-              if (focused.webContents.getURL().startsWith('file:')) {
-                focused.webContents.loadURL(DEFAULT_NOTION_URL);
+              const currentUrl = focused.webContents.getURL();
+              if (currentUrl.startsWith('file:')) {
+                focused.webContents.loadURL(extractErrorRetryUrl(currentUrl, DEFAULT_NOTION_URL));
               } else {
                 focused.webContents.reload();
               }
@@ -635,8 +636,9 @@ function buildAppMenu() {
             if (focused === mainWindow && tabManager) {
               tabManager.reloadActive(true);
             } else if (focused && focused !== prefsWindow) {
-              if (focused.webContents.getURL().startsWith('file:')) {
-                focused.webContents.loadURL(DEFAULT_NOTION_URL);
+              const currentUrl = focused.webContents.getURL();
+              if (currentUrl.startsWith('file:')) {
+                focused.webContents.loadURL(extractErrorRetryUrl(currentUrl, DEFAULT_NOTION_URL));
               } else {
                 focused.webContents.reloadIgnoringCache();
               }
