@@ -61,13 +61,13 @@ pub fn configure_webkit_webview(wk: &webkit2gtk::WebView) {
 
     if let Some(settings) = WebViewExt::settings(wk) {
         settings.set_enable_page_cache(false);
-        settings.set_enable_webgl(false);
         settings.set_enable_media_stream(false);
         settings.set_enable_webrtc(false);
         #[cfg(not(debug_assertions))]
         settings.set_enable_developer_extras(false);
 
         if std::env::var(crate::gpu::DMABUF_ENV_VAR).as_deref() == Ok("1") {
+            settings.set_enable_webgl(false);
             settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
         }
     }
