@@ -89,8 +89,18 @@ fn open_url_in_main(app: &AppHandle, target: Url) {
 }
 
 fn clear_local_data_keep_login(app: &AppHandle) {
-    if let Ok(data_dir) = app.path().app_data_dir() {
-        let _ = crate::storage::backup_local_storage_dir(&data_dir);
+    let data_dir = match app.path().app_data_dir() {
+        Ok(dir) => dir,
+        Err(err) => {
+            eprintln!("notion-linux: não foi possível localizar diretório de dados ({err}); limpeza cancelada.");
+            return;
+        }
+    };
+    if let Err(err) = crate::storage::backup_local_storage_dir(&data_dir) {
+        eprintln!(
+            "notion-linux: falha ao fazer backup de localstorage ({err}); limpeza cancelada."
+        );
+        return;
     }
     let clear_and_reload =
         "try { window.localStorage.clear(); } catch (_) {} window.location.reload();";
