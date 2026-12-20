@@ -46,9 +46,39 @@ class TabManager {
     this.views = new Map();
     this.tabBarView = null;
     this.tabBarAttached = false;
+    this.layoutTimers = new Set();
 
-    this.win.on('resize', () => this.layout());
+    const relayout = () => this.scheduleLayout();
+    this.win.on('resize', relayout);
+    this.win.on('maximize', relayout);
+    this.win.on('unmaximize', relayout);
+    this.win.on('enter-full-screen', relayout);
+    this.win.on('leave-full-screen', relayout);
+    this.win.on('restore', relayout);
+    this.win.on('show', relayout);
+    if (this.win.contentView && typeof this.win.contentView.on === 'function') {
+      this.win.contentView.on('bounds-changed', () => this.layout());
+    }
     this.win.on('closed', () => this.destroyAll());
+  }
+
+  clearLayoutTimers() {
+    for (const timer of this.layoutTimers) {
+      clearTimeout(timer);
+    }
+    this.layoutTimers.clear();
+  }
+
+  scheduleLayout() {
+    this.layout();
+    this.clearLayoutTimers();
+    for (const delay of [50, 180]) {
+      const timer = setTimeout(() => {
+        this.layoutTimers.delete(timer);
+        this.layout();
+      }, delay);
+      this.layoutTimers.add(timer);
+    }
   }
 
   ensureTabBar() {
@@ -73,7 +103,13 @@ class TabManager {
 
   layout() {
     if (!this.win || this.win.isDestroyed()) return;
-    const [width, height] = this.win.getContentSize();
+    const contentBounds =
+      this.win.contentView && typeof this.win.contentView.getBounds === 'function'
+        ? this.win.contentView.getBounds()
+        : null;
+    const [fallbackWidth, fallbackHeight] = this.win.getContentSize();
+    const width = contentBounds && contentBounds.width > 0 ? contentBounds.width : fallbackWidth;
+    const height = contentBounds && contentBounds.height > 0 ? contentBounds.height : fallbackHeight;
     const showBar = this.hasVisibleTabBar();
 
     if (showBar) {
@@ -171,7 +207,6 @@ class TabManager {
     });
 
     wc.on('will-navigate', (event, url) => {
-      if (url && url.startsWith('file:')) return;
       if (!isInAppUrl(url)) {
         event.preventDefault();
         if (isAllowedExternalUrl(url)) {
@@ -416,6 +451,7 @@ class TabManager {
   }
 
   destroyAll() {
+    this.clearLayoutTimers();
     for (const id of [...this.views.keys()]) {
       this.destroyView(id);
     }
