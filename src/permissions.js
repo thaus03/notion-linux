@@ -35,8 +35,13 @@ function saveDecisionsToFile(filePath, decisions) {
   const tmpPath = `${filePath}.tmp`;
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    const obj = Object.fromEntries(decisions.entries());
-    fs.writeFileSync(tmpPath, `${JSON.stringify(obj, null, 2)}\n`, 'utf8');
+    const persisted = {};
+    for (const [key, value] of decisions.entries()) {
+      if (value === true) {
+        persisted[key] = true;
+      }
+    }
+    fs.writeFileSync(tmpPath, `${JSON.stringify(persisted, null, 2)}\n`, 'utf8');
     fs.renameSync(tmpPath, filePath);
   } catch {
     try {
@@ -70,7 +75,9 @@ function createPermissionStore(filePath = null) {
       .then((allowed) => {
         const result = Boolean(allowed);
         decisions.set(key, result);
-        saveDecisionsToFile(filePath, decisions);
+        if (result) {
+          saveDecisionsToFile(filePath, decisions);
+        }
         return result;
       })
       .catch(() => false)
