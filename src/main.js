@@ -37,6 +37,7 @@ const { TabManager, loadErrorPage, extractErrorRetryUrl } = require('./tabs');
 const { createPermissionStore } = require('./permissions');
 
 const PREFS_FILE = resolvePreferencesPath();
+const PERMS_FILE = path.join(path.dirname(PREFS_FILE), 'permissions.json');
 const ICON_PATH = path.join(__dirname, '..', 'assets', 'icons', 'icon.png');
 const TRAY_ICON_PATH = path.join(__dirname, '..', 'assets', 'icons', '32x32.png');
 
@@ -60,7 +61,7 @@ let pendingDeepLink = extractDeepLinkFromArgv(process.argv);
 const secondaryWindows = new Set();
 const activeDownloadsByWc = new Map();
 const activeMediaWcIds = new Set();
-const permissionStore = createPermissionStore();
+const permissionStore = createPermissionStore(PERMS_FILE);
 
 function cleanUserAgent(rawUa) {
   return rawUa

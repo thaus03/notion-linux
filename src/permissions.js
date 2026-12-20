@@ -1,5 +1,8 @@
 'use strict';
 
+const fs = require('node:fs');
+const path = require('node:path');
+
 function permissionCacheKey(rawUrl, permission) {
   try {
     return `${new URL(rawUrl).origin}|${permission}`;
@@ -8,8 +11,49 @@ function permissionCacheKey(rawUrl, permission) {
   }
 }
 
-function createPermissionStore() {
+function loadDecisionsFromFile(filePath) {
   const decisions = new Map();
+  if (!filePath) return decisions;
+  try {
+    const raw = fs.readFileSync(filePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [key, value] of Object.entries(parsed)) {
+        if (typeof value === 'boolean') {
+          decisions.set(key, value);
+        }
+      }
+    }
+  } catch {
+    // missing or malformed file -> start empty
+  }
+  return decisions;
+}
+
+function saveDecisionsToFile(filePath, decisions) {
+  if (!filePath) return;
+  const tmpPath = `${filePath}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const persisted = {};
+    for (const [key, value] of decisions.entries()) {
+      if (value === true) {
+        persisted[key] = true;
+      }
+    }
+    fs.writeFileSync(tmpPath, `${JSON.stringify(persisted, null, 2)}\n`, 'utf8');
+    fs.renameSync(tmpPath, filePath);
+  } catch {
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
+  }
+}
+
+function createPermissionStore(filePath = null) {
+  const decisions = loadDecisionsFromFile(filePath);
   const pending = new Map();
 
   function isApproved(originUrl, permission) {
@@ -31,6 +75,9 @@ function createPermissionStore() {
       .then((allowed) => {
         const result = Boolean(allowed);
         decisions.set(key, result);
+        if (result) {
+          saveDecisionsToFile(filePath, decisions);
+        }
         return result;
       })
       .catch(() => false)

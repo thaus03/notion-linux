@@ -259,3 +259,35 @@ test('permissions: deduplicates concurrent prompts and caches decisions by origi
   assert.equal(rDenied, false);
   assert.equal(store.isApproved('https://app.notion.com', 'media'), false);
 });
+
+test('permissions: persists approved decisions across restarts without permanently locking denials', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'notion-linux-perms-'));
+  const permsFile = path.join(tmpDir, 'permissions.json');
+  try {
+    const store1 = createPermissionStore(permsFile);
+    await store1.requestDecision('https://www.notion.so/page', 'notifications', () => true);
+    await store1.requestDecision('https://app.notion.com/page', 'media', () => false);
+
+    const store2 = createPermissionStore(permsFile);
+    assert.equal(store2.isApproved('https://www.notion.so', 'notifications'), true);
+    assert.equal(store2.isApproved('https://app.notion.com', 'media'), false);
+
+    let rePromptedAllowed = false;
+    const cachedAllowed = await store2.requestDecision('https://www.notion.so/other', 'notifications', () => {
+      rePromptedAllowed = true;
+      return false;
+    });
+    assert.equal(cachedAllowed, true);
+    assert.equal(rePromptedAllowed, false);
+
+    let rePromptedDenied = false;
+    const reconsidered = await store2.requestDecision('https://app.notion.com/other', 'media', () => {
+      rePromptedDenied = true;
+      return true;
+    });
+    assert.equal(reconsidered, true);
+    assert.equal(rePromptedDenied, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

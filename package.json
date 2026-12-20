@@ -14,7 +14,7 @@
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "check": "node --check src/main.js && node --check src/routing.js && node --check src/prefs.js && node --check src/permissions.js && node --check src/gpu.js && node --check src/tab-model.js && node --check src/tabs.js && node --check src/preload-tabbar.js && node --check src/preload-prefs.js",
-    "build:linux": "electron-builder --linux deb rpm"
+    "build:linux": "electron-builder --linux deb rpm --publish never"
   },
   "devDependencies": {
     "electron": "^44.13.3",
