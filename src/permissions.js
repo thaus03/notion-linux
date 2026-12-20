@@ -32,12 +32,18 @@ function loadDecisionsFromFile(filePath) {
 
 function saveDecisionsToFile(filePath, decisions) {
   if (!filePath) return;
+  const tmpPath = `${filePath}.tmp`;
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
     const obj = Object.fromEntries(decisions.entries());
-    fs.writeFileSync(filePath, `${JSON.stringify(obj, null, 2)}\n`, 'utf8');
+    fs.writeFileSync(tmpPath, `${JSON.stringify(obj, null, 2)}\n`, 'utf8');
+    fs.renameSync(tmpPath, filePath);
   } catch {
-    // ignore persistence errors on read-only filesystems
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch {
+      // ignore cleanup error
+    }
   }
 }
 
